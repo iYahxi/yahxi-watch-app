@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: yahxi-watch
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true

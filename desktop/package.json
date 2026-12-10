@@ -1,0 +1,50 @@
+{
+  "name": "yahxi-watch-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Yahxi Watch Desktop App",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "socket.io": "^4.8.1",
+    "uuid": "^11.0.5"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.yahxi.watch.desktop",
+    "productName": "Yahxi Watch",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "cloud-config.json",
+      "assets/**/*",
+      "bundle/**/*"
+    ],
+    "asarUnpack": [
+      "bundle/client/dist/**/*"
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "Yahxi-Watch-Desktop.exe"
+    }
+  }
+}

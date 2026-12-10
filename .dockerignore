@@ -1,0 +1,8 @@
+node_modules
+desktop
+releases
+client/android
+client/dist
+server/data
+server/uploads
+.git

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Yahxi Watch</string>
+    <string name="title_activity_main">Yahxi Watch</string>
+    <string name="package_name">com.yahxi.watch</string>
+    <string name="custom_url_scheme">com.yahxi.watch</string>
+</resources>

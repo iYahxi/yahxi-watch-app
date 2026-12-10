@@ -1,0 +1,13 @@
+node_modules/
+client/dist/
+client/android/app/build/
+client/android/.gradle/
+client/android/build/
+client/android/local.properties
+desktop/dist/
+desktop/bundle/
+releases/
+server/data/
+server/uploads/
+.env
+*.log

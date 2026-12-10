@@ -1,0 +1,636 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Monitor,
+  MonitorOff,
+  Youtube,
+  Film,
+  Maximize2,
+  PictureInPicture2,
+  ListPlus,
+  Play,
+  Trash2,
+  RefreshCw,
+  Upload,
+  PanelRightClose,
+  PanelRightOpen,
+} from 'lucide-react';
+import { SCREEN_PRESETS } from '../lib/webrtc';
+
+export function extractYouTubeId(input) {
+  const raw = String(input || '').trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return raw;
+  const match = raw.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+  );
+  return match ? match[1] : '';
+}
+
+export default function StagePlayer({
+  mediaState,
+  queue,
+  canControl,
+  socket,
+  localScreenStream,
+  remoteScreen,
+  stats,
+  screenPreset,
+  onScreenPresetChange,
+  includeSystemAudio,
+  onIncludeSystemAudioChange,
+  contentHint,
+  onContentHintChange,
+  onStartScreenShare,
+  onStopScreenShare,
+  onStartLocalMovieStream,
+  reactions,
+  theaterMode,
+  onToggleTheaterMode,
+}) {
+  const stageContainerRef = useRef(null);
+  const screenVideoRef = useRef(null);
+  const directVideoRef = useRef(null);
+  const ytContainerRef = useRef(null);
+  const ytPlayerRef = useRef(null);
+  const isApplyingRemoteRef = useRef(false);
+  const lastVideoIdRef = useRef('');
+
+  const [ytInput, setYtInput] = useState('');
+  const [videoUrlInput, setVideoUrlInput] = useState('');
+  const [localMovieUrl, setLocalMovieUrl] = useState('');
+  const [showQueue, setShowQueue] = useState(false);
+
+  const activeScreenStream = localScreenStream || remoteScreen?.stream || null;
+  const isLocalStream = Boolean(localScreenStream);
+
+  // Attach WebRTC stream to screen video element
+  useEffect(() => {
+    const el = screenVideoRef.current;
+    if (!el) return;
+    if (el.srcObject !== activeScreenStream) {
+      el.srcObject = activeScreenStream || null;
+    }
+    if (activeScreenStream) {
+      el.muted = isLocalStream;
+      el.play().catch(() => {});
+    }
+  }, [activeScreenStream, isLocalStream]);
+
+  // Initialize / control YouTube IFrame Player
+  useEffect(() => {
+    if (mediaState.mode !== 'youtube') {
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch {}
+        ytPlayerRef.current = null;
+        lastVideoIdRef.current = '';
+      }
+      return;
+    }
+
+    const videoId = mediaState.videoId || '';
+    if (!videoId) return;
+
+    function createOrUpdatePlayer() {
+      if (!window.YT || !window.YT.Player || !ytContainerRef.current) return;
+
+      if (!ytPlayerRef.current) {
+        lastVideoIdRef.current = videoId;
+        ytPlayerRef.current = new window.YT.Player(ytContainerRef.current, {
+          videoId,
+          width: '100%',
+          height: '100%',
+          playerVars: {
+            autoplay: mediaState.action === 'play' ? 1 : 0,
+            playsinline: 1,
+            rel: 0,
+            modestbranding: 1,
+          },
+          events: {
+            onReady: (e) => {
+              applyRemoteYtState(e.target, mediaState);
+            },
+            onStateChange: (e) => {
+              if (isApplyingRemoteRef.current || !canControl) return;
+              const player = e.target;
+              const state = e.data;
+              if (state === window.YT.PlayerState.PLAYING) {
+                socket.emit('media:sync', {
+                  mode: 'youtube',
+                  action: 'play',
+                  currentTime: player.getCurrentTime(),
+                  playbackRate: player.getPlaybackRate?.() || 1,
+                  videoId: lastVideoIdRef.current,
+                });
+              } else if (state === window.YT.PlayerState.PAUSED) {
+                socket.emit('media:sync', {
+                  mode: 'youtube',
+                  action: 'pause',
+                  currentTime: player.getCurrentTime(),
+                  playbackRate: player.getPlaybackRate?.() || 1,
+                  videoId: lastVideoIdRef.current,
+                });
+              }
+            },
+          },
+        });
+      } else {
+        applyRemoteYtState(ytPlayerRef.current, mediaState);
+      }
+    }
+
+    if (window.YT?.Player) {
+      createOrUpdatePlayer();
+    } else {
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        prevReady?.();
+        createOrUpdatePlayer();
+      };
+    }
+  }, [mediaState.mode, mediaState.videoId, mediaState.action, mediaState.currentTime, mediaState.updatedAt]);
+
+  function applyRemoteYtState(player, state) {
+    if (!player || typeof player.getCurrentTime !== 'function') return;
+    isApplyingRemoteRef.current = true;
+    try {
+      if (state.videoId && state.videoId !== lastVideoIdRef.current) {
+        lastVideoIdRef.current = state.videoId;
+        player.loadVideoById(state.videoId, state.currentTime || 0);
+      } else {
+        const elapsed =
+          state.action === 'play' && state.updatedAt
+            ? Math.max(0, (Date.now() - state.updatedAt) / 1000)
+            : 0;
+        const targetTime = (state.currentTime || 0) + elapsed;
+        const drift = Math.abs((player.getCurrentTime() || 0) - targetTime);
+        if (drift > 1.4) {
+          player.seekTo(targetTime, true);
+        }
+        if (state.action === 'play') {
+          player.playVideo();
+        } else if (state.action === 'pause') {
+          player.pauseVideo();
+        }
+      }
+    } catch {
+    } finally {
+      setTimeout(() => {
+        isApplyingRemoteRef.current = false;
+      }, 450);
+    }
+  }
+
+  // Sync Direct MP4/WebM Video
+  useEffect(() => {
+    if (mediaState.mode !== 'video' || localMovieUrl) return;
+    const el = directVideoRef.current;
+    if (!el || !mediaState.videoUrl) return;
+
+    isApplyingRemoteRef.current = true;
+    const elapsed =
+      mediaState.action === 'play' && mediaState.updatedAt
+        ? Math.max(0, (Date.now() - mediaState.updatedAt) / 1000)
+        : 0;
+    const targetTime = (mediaState.currentTime || 0) + elapsed;
+
+    if (Math.abs((el.currentTime || 0) - targetTime) > 1.2) {
+      try {
+        el.currentTime = targetTime;
+      } catch {}
+    }
+    if (mediaState.action === 'play') {
+      el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+    const timer = setTimeout(() => {
+      isApplyingRemoteRef.current = false;
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [mediaState, localMovieUrl]);
+
+  function handlePlayYouTube(e) {
+    e.preventDefault();
+    const id = extractYouTubeId(ytInput);
+    if (!id || !canControl) return;
+    socket.emit('media:sync', {
+      mode: 'youtube',
+      action: 'play',
+      currentTime: 0,
+      videoId: id,
+      title: ytInput.trim(),
+    });
+    setYtInput('');
+  }
+
+  function handleQueueYouTube() {
+    const id = extractYouTubeId(ytInput);
+    if (!id || !canControl) return;
+    socket.emit('media:queue-add', {
+      mode: 'youtube',
+      videoId: id,
+      title: `YouTube (${id})`,
+    });
+    setYtInput('');
+    setShowQueue(true);
+  }
+
+  function handlePlayDirectUrl(e) {
+    e.preventDefault();
+    if (!videoUrlInput.trim() || !canControl) return;
+    setLocalMovieUrl('');
+    socket.emit('media:sync', {
+      mode: 'video',
+      action: 'play',
+      currentTime: 0,
+      videoUrl: videoUrlInput.trim(),
+    });
+  }
+
+  async function handleLocalMoviePick(e) {
+    const file = e.target.files?.[0];
+    if (!file || !canControl) return;
+    const url = URL.createObjectURL(file);
+    setLocalMovieUrl(url);
+    socket.emit('media:set-mode', { mode: 'video' });
+    setTimeout(() => {
+      const el = directVideoRef.current;
+      if (el) {
+        el.play()
+          .then(() => onStartLocalMovieStream?.(el))
+          .catch(() => {});
+      }
+    }, 150);
+    e.target.value = '';
+  }
+
+  function toggleFullscreen() {
+    const el = stageContainerRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      el.requestFullscreen?.().catch(() => {});
+    }
+  }
+
+  function togglePip() {
+    const video = screenVideoRef.current || directVideoRef.current;
+    if (!video) return;
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture().catch(() => {});
+    } else {
+      video.requestPictureInPicture?.().catch(() => {});
+    }
+  }
+
+  return (
+    <div className="stage-column">
+      {/* Mode bar */}
+      <div className="glass-panel" style={{ borderRadius: 16, padding: '8px 12px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {[
+            { id: 'screen', label: 'Ekran Paylaşımı', Icon: Monitor },
+            { id: 'youtube', label: 'YouTube', Icon: Youtube },
+            { id: 'video', label: 'Film / Video', Icon: Film },
+          ].map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              disabled={!canControl && mediaState.mode !== id}
+              className={`btn ${mediaState.mode === id ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ minHeight: 34, padding: '0 12px', fontSize: '0.82rem' }}
+              onClick={() => canControl && socket.emit('media:set-mode', { mode: id })}
+            >
+              <Icon size={15} /> {label}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            style={{ width: 34, height: 34, minWidth: 34 }}
+            onClick={togglePip}
+            title="Pencere İçinde Pencere (PiP)"
+          >
+            <PictureInPicture2 size={15} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            style={{ width: 34, height: 34, minWidth: 34 }}
+            onClick={toggleFullscreen}
+            title="Tam Ekran"
+          >
+            <Maximize2 size={15} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon hide-mobile"
+            style={{ width: 34, height: 34, minWidth: 34 }}
+            onClick={onToggleTheaterMode}
+            title={theaterMode ? 'Paneli Göster' : 'Sinema Modu'}
+          >
+            {theaterMode ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
+          </button>
+        </div>
+      </div>
+
+      {/* Mode Specific Controls */}
+      {mediaState.mode === 'screen' && (
+        <div className="glass-panel" style={{ borderRadius: 16, padding: '8px 12px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          <select
+            className="input"
+            style={{ width: 'auto', minHeight: 34, padding: '4px 10px', fontSize: '0.82rem' }}
+            value={screenPreset}
+            onChange={(e) => onScreenPresetChange(e.target.value)}
+            disabled={Boolean(localScreenStream)}
+          >
+            {Object.entries(SCREEN_PRESETS).map(([key, cfg]) => (
+              <option key={key} value={key}>
+                {cfg.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="input"
+            style={{ width: 'auto', minHeight: 34, padding: '4px 10px', fontSize: '0.82rem' }}
+            value={contentHint}
+            onChange={(e) => onContentHintChange(e.target.value)}
+            disabled={Boolean(localScreenStream)}
+          >
+            <option value="motion">Mod: Film / Akıcı Video</option>
+            <option value="detail">Mod: Keskin Ekran / Metin</option>
+          </select>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={includeSystemAudio}
+              onChange={(e) => onIncludeSystemAudioChange(e.target.checked)}
+              disabled={Boolean(localScreenStream)}
+            />
+            Sistem Sesi
+          </label>
+
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+            {localScreenStream ? (
+              <button type="button" className="btn btn-danger" style={{ minHeight: 34, padding: '0 12px', fontSize: '0.82rem' }} onClick={onStopScreenShare}>
+                <MonitorOff size={15} /> Paylaşımı Durdur
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ minHeight: 34, padding: '0 12px', fontSize: '0.82rem' }}
+                disabled={!canControl}
+                onClick={onStartScreenShare}
+              >
+                <Monitor size={15} /> Ekran Paylaş
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {mediaState.mode === 'youtube' && (
+        <div className="glass-panel" style={{ borderRadius: 16, padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <form onSubmit={handlePlayYouTube} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 180, minHeight: 36 }}
+              placeholder={canControl ? 'YouTube linki veya video ID yapıştır...' : 'Yönetici kontrolü bekleniyor...'}
+              value={ytInput}
+              onChange={(e) => setYtInput(e.target.value)}
+              disabled={!canControl}
+            />
+            <button type="submit" className="btn btn-primary" style={{ minHeight: 36 }} disabled={!canControl}>
+              <Play size={14} /> Aç
+            </button>
+            <button type="button" className="btn btn-secondary" style={{ minHeight: 36 }} disabled={!canControl} onClick={handleQueueYouTube}>
+              <ListPlus size={15} /> Sıraya Ekle
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ minHeight: 36 }}
+              onClick={() => ytPlayerRef.current && applyRemoteYtState(ytPlayerRef.current, mediaState)}
+            >
+              <RefreshCw size={14} /> Senkronize
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ minHeight: 36 }}
+              onClick={() => setShowQueue((v) => !v)}
+            >
+              Sıra ({queue.length})
+            </button>
+          </form>
+
+          {showQueue && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 150, overflowY: 'auto' }}>
+              {queue.length === 0 ? (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>İzleme sırası boş.</div>
+              ) : (
+                queue.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', borderRadius: 10, background: 'var(--bg-card)' }}
+                  >
+                    <span style={{ fontSize: '0.82rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {item.title} • <small style={{ color: 'var(--text-muted)' }}>{item.addedBy}</small>
+                    </span>
+                    {canControl && (
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ minHeight: 28, padding: '0 8px', fontSize: '0.75rem' }}
+                          onClick={() => socket.emit('media:queue-play', { id: item.id })}
+                        >
+                          Oynat
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-icon"
+                          style={{ width: 28, height: 28, minWidth: 28 }}
+                          onClick={() => socket.emit('media:queue-remove', { id: item.id })}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {mediaState.mode === 'video' && (
+        <div className="glass-panel" style={{ borderRadius: 16, padding: '8px 12px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <form onSubmit={handlePlayDirectUrl} style={{ display: 'flex', gap: 8, flex: 1, minWidth: 220 }}>
+            <input
+              className="input"
+              style={{ flex: 1, minHeight: 36 }}
+              placeholder="Doğrudan MP4/WebM linki yapıştır..."
+              value={videoUrlInput}
+              onChange={(e) => setVideoUrlInput(e.target.value)}
+              disabled={!canControl}
+            />
+            <button type="submit" className="btn btn-primary" style={{ minHeight: 36 }} disabled={!canControl}>
+              <Play size={14} /> Oynat
+            </button>
+          </form>
+
+          <label className="btn btn-secondary" style={{ minHeight: 36, cursor: canControl ? 'pointer' : 'not-allowed', opacity: canControl ? 1 : 0.5 }}>
+            <Upload size={15} /> Cihazdan Film Seç (P2P Yayınla)
+            <input type="file" accept="video/*" hidden disabled={!canControl} onChange={handleLocalMoviePick} />
+          </label>
+        </div>
+      )}
+
+      {/* Main Theater Viewport */}
+      <div className="stage-viewport" ref={stageContainerRef}>
+        {/* Live Telemetry HUD */}
+        {stats && (mediaState.mode === 'screen' || remoteScreen || localScreenStream) && (
+          <div className="stage-hud">
+            {stats.width && stats.height && (
+              <span className="badge">
+                {stats.width}×{stats.height}
+              </span>
+            )}
+            {stats.fps != null && <span className="badge">{stats.fps} FPS</span>}
+            {stats.rttMs != null && <span className="badge">{stats.rttMs} ms gecikme</span>}
+            {stats.mbps != null && <span className="badge">{stats.mbps} Mbps</span>}
+          </div>
+        )}
+
+        {/* Screen / P2P Movie Stream */}
+        {mediaState.mode === 'screen' && (
+          activeScreenStream ? (
+            <video
+              ref={screenVideoRef}
+              className="stage-video"
+              autoPlay
+              playsInline
+              muted={isLocalStream}
+            />
+          ) : (
+            <div style={{ textAlign: 'center', padding: 24, color: 'rgba(255,255,255,0.75)', maxWidth: 420 }}>
+              <Monitor size={46} style={{ margin: '0 auto 12px', color: 'var(--accent)' }} />
+              <div style={{ fontWeight: 700, fontSize: '1.05rem', marginBottom: 6 }}>
+                Ekran Paylaşımı Bekleniyor
+              </div>
+              <div style={{ fontSize: '0.86rem', opacity: 0.8 }}>
+                Yukarıdan kaliteyi seçip <strong>Ekran Paylaş</strong> butonuna basarak sınırsız FPS &amp; çözünürlükle film veya masaüstü yayını başlatabilirsin.
+              </div>
+            </div>
+          )
+        )}
+
+        {/* YouTube Player */}
+        {mediaState.mode === 'youtube' && (
+          mediaState.videoId ? (
+            <div style={{ width: '100%', height: '100%' }}>
+              <div ref={ytContainerRef} style={{ width: '100%', height: '100%' }} />
+            </div>
+          ) : (
+            <div style={{ textAlign: 'center', padding: 24, color: 'rgba(255,255,255,0.75)' }}>
+              <Youtube size={48} style={{ margin: '0 auto 12px', color: '#ef4444' }} />
+              <div style={{ fontWeight: 700, fontSize: '1.05rem', marginBottom: 6 }}>
+                Birlikte YouTube İzle
+              </div>
+              <div style={{ fontSize: '0.86rem', opacity: 0.8 }}>
+                Yukarıya bir YouTube bağlantısı yapıştırın — durdurma, sarma ve oynatma herkeste senkronize olur.
+              </div>
+            </div>
+          )
+        )}
+
+        {/* Direct Video / Local P2P Movie */}
+        {mediaState.mode === 'video' && (
+          localMovieUrl ? (
+            <video
+              ref={directVideoRef}
+              src={localMovieUrl}
+              controls
+              playsInline
+              className="stage-video"
+            />
+          ) : remoteScreen?.stream ? (
+            <video
+              ref={screenVideoRef}
+              className="stage-video"
+              autoPlay
+              playsInline
+            />
+          ) : mediaState.videoUrl ? (
+            <video
+              ref={directVideoRef}
+              src={mediaState.videoUrl}
+              controls={canControl}
+              playsInline
+              className="stage-video"
+              onPlay={(e) => {
+                if (!isApplyingRemoteRef.current && canControl) {
+                  socket.emit('media:sync', {
+                    mode: 'video',
+                    action: 'play',
+                    currentTime: e.currentTarget.currentTime,
+                    videoUrl: mediaState.videoUrl,
+                  });
+                }
+              }}
+              onPause={(e) => {
+                if (!isApplyingRemoteRef.current && canControl) {
+                  socket.emit('media:sync', {
+                    mode: 'video',
+                    action: 'pause',
+                    currentTime: e.currentTarget.currentTime,
+                    videoUrl: mediaState.videoUrl,
+                  });
+                }
+              }}
+              onSeeked={(e) => {
+                if (!isApplyingRemoteRef.current && canControl) {
+                  socket.emit('media:sync', {
+                    mode: 'video',
+                    action: e.currentTarget.paused ? 'pause' : 'play',
+                    currentTime: e.currentTarget.currentTime,
+                    videoUrl: mediaState.videoUrl,
+                  });
+                }
+              }}
+            />
+          ) : (
+            <div style={{ textAlign: 'center', padding: 24, color: 'rgba(255,255,255,0.75)', maxWidth: 440 }}>
+              <Film size={46} style={{ margin: '0 auto 12px', color: 'var(--accent)' }} />
+              <div style={{ fontWeight: 700, fontSize: '1.05rem', marginBottom: 6 }}>
+                Film / Video Oynatıcı
+              </div>
+              <div style={{ fontSize: '0.86rem', opacity: 0.8 }}>
+                Doğrudan MP4/WebM linki girin veya <strong>Cihazdan Film Seç</strong> ile bilgisayarınızdaki filmi yüklemeden doğrudan P2P yayınlayın.
+              </div>
+            </div>
+          )
+        )}
+
+        {/* Floating Cinema Reactions */}
+        <div className="reactions-layer">
+          {reactions.map((r) => (
+            <div key={r.id} className="floating-reaction" style={{ left: `${r.left}%` }}>
+              {r.emoji}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

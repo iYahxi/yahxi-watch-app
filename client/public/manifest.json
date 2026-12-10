@@ -1,0 +1,17 @@
+{
+  "name": "Yahxi Watch",
+  "short_name": "Yahxi Watch",
+  "description": "Birlikte film izle, ekran paylaş, YouTube aç ve düşük gecikmeyle sohbet et.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080c18",
+  "theme_color": "#080c18",
+  "icons": [
+    {
+      "src": "/assets/logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
