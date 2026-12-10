@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { X, Camera, RotateCcw, LogOut, KeyRound, Save } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { X, Camera, RotateCcw, LogOut, KeyRound, Save, Cpu } from 'lucide-react';
 import { apiFetch, resolveMediaUrl } from '../lib/api';
 import ThemeSwitcher from './ThemeSwitcher';
 
@@ -10,6 +10,16 @@ export default function ProfileModal({ user, theme, onThemeChange, onUserUpdated
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const isElectron = Boolean(typeof window !== 'undefined' && window.yahxiDesktop?.isElectron);
+  const [disableHwAccel, setDisableHwAccel] = useState(false);
+
+  useEffect(() => {
+    if (isElectron && window.yahxiDesktop?.getSettings) {
+      window.yahxiDesktop.getSettings().then((s) => {
+        setDisableHwAccel(Boolean(s?.disableHardwareAcceleration));
+      }).catch(() => {});
+    }
+  }, [isElectron]);
 
   async function saveProfile(e) {
     e.preventDefault();
@@ -170,6 +180,47 @@ export default function ProfileModal({ user, theme, onThemeChange, onUserUpdated
 
         {msg && <p style={{ color: 'var(--success)', fontWeight: 600, fontSize: '0.86rem', marginBottom: 0 }}>{msg}</p>}
         {err && <p style={{ color: 'var(--danger)', fontWeight: 600, fontSize: '0.86rem', marginBottom: 0 }}>{err}</p>}
+
+        {isElectron && (
+          <>
+            <hr style={{ border: 'none', borderTop: '1px solid var(--border-subtle)', margin: '14px 0' }} />
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 14,
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-subtle)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Cpu size={15} style={{ color: 'var(--accent)' }} />
+                  Masaüstü Grafik Hızlandırma
+                </div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                  {disableHwAccel ? 'Kapalı (Yazılım modu)' : 'Açık (Varsayılan)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() =>
+                  window.yahxiDesktop?.setSettings?.({
+                    disableHardwareAcceleration: !disableHwAccel,
+                    relaunch: true,
+                  })
+                }
+              >
+                {disableHwAccel ? 'Aç & Yeniden Başlat' : 'Kapat & Yeniden Başlat'}
+              </button>
+            </div>
+          </>
+        )}
 
         <button
           type="button"

@@ -61,6 +61,9 @@ export default function StagePlayer({
 
   const activeScreenStream = localScreenStream || remoteScreen?.stream || null;
   const isLocalStream = Boolean(localScreenStream);
+  const supportsDisplayMedia = Boolean(
+    typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia
+  );
 
   // Attach WebRTC stream to screen video element
   useEffect(() => {
@@ -379,7 +382,7 @@ export default function StagePlayer({
               <button type="button" className="btn btn-danger" style={{ minHeight: 42 }} onClick={onStopScreenShare}>
                 <MonitorOff size={17} /> Paylaşımı Durdur
               </button>
-            ) : (
+            ) : supportsDisplayMedia ? (
               <button
                 type="button"
                 className="btn btn-primary"
@@ -389,7 +392,7 @@ export default function StagePlayer({
               >
                 <Monitor size={17} /> Ekran Paylaş
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       )}
@@ -526,9 +529,11 @@ export default function StagePlayer({
                 <Monitor size={50} style={{ color: 'var(--accent)' }} />
                 <div style={{ fontWeight: 800, fontSize: '1.2rem' }}>Ekran Paylaşımı Hazır</div>
                 <div style={{ fontSize: '0.92rem', opacity: 0.85, lineHeight: 1.5 }}>
-                  Sınırsız FPS &amp; çözünürlükle ekranını ve sistem sesini arkadaşlarınla paylaş.
+                  {supportsDisplayMedia
+                    ? 'Sınırsız FPS & çözünürlükle ekranını, pencereyi ve sistem sesini arkadaşlarınla paylaş.'
+                    : "Telefon ekranından yayın başlatma Android WebView kısıtlaması nedeniyle desteklenmiyor. PC'den açılan ekran paylaşımını buradan tam kalite izleyebilir veya YouTube sekmesine geçebilirsin."}
                 </div>
-                {canControl && (
+                {canControl && supportsDisplayMedia && (
                   <button type="button" className="btn btn-primary btn-lg" onClick={onStartScreenShare}>
                     <Monitor size={20} /> Ekran Paylaşımını Başlat
                   </button>

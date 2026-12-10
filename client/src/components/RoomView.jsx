@@ -23,6 +23,7 @@ import StagePlayer from './StagePlayer';
 import ChatPanel from './ChatPanel';
 import ParticipantsPanel from './ParticipantsPanel';
 import RoomSettingsModal from './RoomSettingsModal';
+import ScreenPickerModal from './ScreenPickerModal';
 
 const REACTION_BAR = ['🍿', '❤️', '😂', '🔥', '👏', '😮'];
 
@@ -45,6 +46,7 @@ export default function RoomView({
   const [sidebarTab, setSidebarTab] = useState('chat');
   const [theaterMode, setTheaterMode] = useState(false);
   const [showRoomSettings, setShowRoomSettings] = useState(false);
+  const [showScreenPicker, setShowScreenPicker] = useState(false);
   const [copiedType, setCopiedType] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
@@ -228,8 +230,19 @@ export default function RoomView({
     rtcRef.current?.setMasterVolume(val);
   }
 
-  async function startScreenShare() {
+  const isElectron = Boolean(typeof window !== 'undefined' && window.yahxiDesktop?.isElectron);
+  const supportsDisplayMedia = Boolean(
+    typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia
+  );
+
+  async function beginScreenCapture(sourceId = null) {
     try {
+      if (isElectron && window.yahxiDesktop?.selectScreenSource) {
+        await window.yahxiDesktop.selectScreenSource({
+          sourceId,
+          includeAudio: includeSystemAudio,
+        });
+      }
       const stream = await rtcRef.current?.startScreenShare({
         preset: screenPreset,
         includeAudio: includeSystemAudio,
@@ -243,6 +256,18 @@ export default function RoomView({
         showBanner('Ekran paylaşılamadı: ' + err.message);
       }
     }
+  }
+
+  async function startScreenShare() {
+    if (!supportsDisplayMedia) {
+      showBanner('Android telefon ekranından yayın başlatma desteklenmiyor; PC yayınlarını buradan izleyebilirsin.');
+      return;
+    }
+    if (isElectron && window.yahxiDesktop?.getScreenSources) {
+      setShowScreenPicker(true);
+      return;
+    }
+    await beginScreenCapture(null);
   }
 
   function stopScreenShare() {
@@ -564,6 +589,22 @@ export default function RoomView({
           bannedUsers={bannedUsers}
           socket={socket}
           onClose={() => setShowRoomSettings(false)}
+        />
+      )}
+
+      {showScreenPicker && (
+        <ScreenPickerModal
+          screenPreset={screenPreset}
+          onScreenPresetChange={setScreenPreset}
+          includeSystemAudio={includeSystemAudio}
+          onIncludeSystemAudioChange={setIncludeSystemAudio}
+          contentHint={contentHint}
+          onContentHintChange={setContentHint}
+          onConfirm={async (sourceId) => {
+            setShowScreenPicker(false);
+            await beginScreenCapture(sourceId);
+          }}
+          onClose={() => setShowScreenPicker(false)}
         />
       )}
     </div>

@@ -1,10 +1,44 @@
-const { app, BrowserWindow, session, desktopCapturer, shell } = require('electron');
+const { app, BrowserWindow, session, desktopCapturer, shell, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 
 const SERVER_PORT = 3001;
 let mainWindow = null;
 let embeddedServer = null;
+let pendingScreenSelection = null;
+
+function getSettingsPath() {
+  return path.join(app.getPath('userData'), 'desktop-settings.json');
+}
+
+function loadDesktopSettings() {
+  try {
+    const p = getSettingsPath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      return {
+        disableHardwareAcceleration: Boolean(parsed?.disableHardwareAcceleration),
+      };
+    }
+  } catch {}
+  return { disableHardwareAcceleration: false };
+}
+
+function saveDesktopSettings(next) {
+  const settings = {
+    disableHardwareAcceleration: Boolean(next?.disableHardwareAcceleration),
+  };
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(getSettingsPath(), JSON.stringify(settings, null, 2), 'utf8');
+  } catch {}
+  return settings;
+}
+
+const initialSettings = loadDesktopSettings();
+if (initialSettings.disableHardwareAcceleration) {
+  app.disableHardwareAcceleration();
+}
 
 function readCloudConfig() {
   try {
@@ -41,6 +75,42 @@ async function ensureBackendRunning() {
   }
 }
 
+function setupIpc() {
+  ipcMain.handle('yahxi:get-settings', () => loadDesktopSettings());
+
+  ipcMain.handle('yahxi:set-settings', (_event, payload = {}) => {
+    const saved = saveDesktopSettings(payload);
+    if (payload.relaunch) {
+      app.relaunch();
+      app.exit(0);
+    }
+    return saved;
+  });
+
+  ipcMain.handle('yahxi:get-screen-sources', async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: { width: 360, height: 202 },
+    });
+    return sources
+      .filter((s) => s.name && s.name.trim().length > 0)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        kind: s.id.startsWith('screen:') ? 'screen' : 'window',
+        thumbnail: s.thumbnail.toDataURL(),
+      }));
+  });
+
+  ipcMain.handle('yahxi:select-screen-source', (_event, opts = {}) => {
+    pendingScreenSelection = {
+      sourceId: opts.sourceId || null,
+      includeAudio: opts.includeAudio !== false,
+    };
+    return { ok: true };
+  });
+}
+
 function setupMediaPermissions() {
   const allowedPermissions = new Set([
     'media',
@@ -61,15 +131,24 @@ function setupMediaPermissions() {
   session.defaultSession.setDisplayMediaRequestHandler(
     async (_request, callback) => {
       try {
+        const selection = pendingScreenSelection;
+        pendingScreenSelection = null;
+
         const sources = await desktopCapturer.getSources({
           types: ['screen', 'window'],
         });
-        const primary = sources.find((s) => s.id.startsWith('screen:')) || sources[0];
-        if (!primary) {
+        const chosen =
+          (selection?.sourceId && sources.find((s) => s.id === selection.sourceId)) ||
+          sources.find((s) => s.id.startsWith('screen:')) ||
+          sources[0];
+
+        if (!chosen) {
           callback({});
           return;
         }
-        callback({ video: primary, audio: 'loopback' });
+
+        const includeAudio = selection ? selection.includeAudio !== false : true;
+        callback(includeAudio ? { video: chosen, audio: 'loopback' } : { video: chosen });
       } catch (err) {
         console.error('Display media error:', err);
         callback({});
@@ -110,6 +189,7 @@ function createWindow(targetUrl) {
 }
 
 app.whenReady().then(async () => {
+  setupIpc();
   setupMediaPermissions();
   const cloudUrl = readCloudConfig();
   if (!cloudUrl) {
