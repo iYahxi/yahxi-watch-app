@@ -12,7 +12,7 @@ export const SCREEN_PRESETS = {
     width: 3840,
     height: 2160,
     frameRate: 240,
-    maxBitrate: 25_000_000,
+    maxBitrate: 14_000_000,
   },
   '4k60': {
     label: '4K • 60 FPS',
@@ -26,31 +26,41 @@ export const SCREEN_PRESETS = {
     width: 1920,
     height: 1080,
     frameRate: 120,
-    maxBitrate: 15_000_000,
+    maxBitrate: 12_000_000,
   },
   '1080p60': {
     label: '1080p • 60 FPS',
     width: 1920,
     height: 1080,
     frameRate: 60,
-    maxBitrate: 10_000_000,
+    maxBitrate: 8_000_000,
   },
   '720p60': {
     label: '720p • 60 FPS (Düşük Bant)',
     width: 1280,
     height: 720,
     frameRate: 60,
-    maxBitrate: 5_000_000,
+    maxBitrate: 4_000_000,
   },
 };
 
 export class WebRTCManager {
-  constructor({ socket, myUserId, onRemoteScreen, onSpeakingChange, onDuckingChange, onStats, onScreenEnded }) {
+  constructor({
+    socket,
+    myUserId,
+    onRemoteScreen,
+    onSpeakingChange,
+    onDuckingChange,
+    onConnectionStateChange,
+    onStats,
+    onScreenEnded,
+  }) {
     this.socket = socket;
     this.myUserId = Number(myUserId);
     this.onRemoteScreen = onRemoteScreen;
     this.onSpeakingChange = onSpeakingChange;
     this.onDuckingChange = onDuckingChange;
+    this.onConnectionStateChange = onConnectionStateChange;
     this.onStats = onStats;
     this.onScreenEnded = onScreenEnded;
 
@@ -80,12 +90,32 @@ export class WebRTCManager {
 
     this._onSignal = this._handleSignal.bind(this);
     this._onStreamMeta = this._handleStreamMeta.bind(this);
+    this._onUserGestureUnlock = this._unlockAudioPlayback.bind(this);
     this.socket.on('webrtc:signal', this._onSignal);
     this.socket.on('webrtc:stream-meta', this._onStreamMeta);
 
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointerdown', this._onUserGestureUnlock, { passive: true });
+      window.addEventListener('touchstart', this._onUserGestureUnlock, { passive: true });
+      window.addEventListener('click', this._onUserGestureUnlock, { passive: true });
+    }
+
     this.speakingTimer = setInterval(() => this._pollSpeakingLevels(), 80);
     this.statsTimer = setInterval(() => this._pollStats(), 1000);
-    this.loadIceServers();
+    this._iceReady = this.loadIceServers();
+  }
+
+  _unlockAudioPlayback() {
+    if (this.audioCtx?.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
+    for (const peer of this.peers.values()) {
+      for (const entry of peer.audioGains.values()) {
+        if (entry.audioEl && entry.audioEl.paused) {
+          entry.audioEl.play().catch(() => {});
+        }
+      }
+    }
   }
 
   async loadIceServers() {
@@ -110,7 +140,8 @@ export class WebRTCManager {
     return this.audioCtx;
   }
 
-  syncParticipants(participants) {
+  async syncParticipants(participants) {
+    await this._iceReady;
     const activeIds = new Set(participants.map((p) => Number(p.userId)));
 
     for (const remoteId of this.peers.keys()) {
@@ -128,6 +159,51 @@ export class WebRTCManager {
     }
   }
 
+  _emitConnectionSummary() {
+    if (!this.onConnectionStateChange) return;
+    const states = Array.from(this.peers.values()).map((p) => p.pc.connectionState || p.pc.iceConnectionState);
+    if (states.length === 0) {
+      this.onConnectionStateChange('idle');
+    } else if (states.some((s) => s === 'connected')) {
+      this.onConnectionStateChange('connected');
+    } else if (states.some((s) => s === 'failed' || s === 'disconnected')) {
+      this.onConnectionStateChange('failed');
+    } else {
+      this.onConnectionStateChange('connecting');
+    }
+  }
+
+  _scheduleNegotiation(peerState) {
+    if (peerState.negotiateTimer) clearTimeout(peerState.negotiateTimer);
+    peerState.negotiateTimer = setTimeout(async () => {
+      peerState.negotiateTimer = null;
+      const { pc, remoteUserId } = peerState;
+      if (peerState.makingOffer || pc.signalingState !== 'stable') return;
+      try {
+        peerState.makingOffer = true;
+        this._sendStreamMetadata(remoteUserId);
+        await pc.setLocalDescription();
+        this.socket.emit('webrtc:signal', {
+          toUserId: remoteUserId,
+          data: { description: pc.localDescription },
+        });
+      } catch (err) {
+        console.warn('Negotiation error:', err);
+      } finally {
+        peerState.makingOffer = false;
+      }
+    }, 50);
+  }
+
+  restartAllPeers() {
+    for (const peer of this.peers.values()) {
+      try {
+        peer.pc.restartIce?.();
+        this._scheduleNegotiation(peer);
+      } catch {}
+    }
+  }
+
   _createPeer(remoteUserId) {
     const pc = new RTCPeerConnection({
       iceServers: this.iceServers,
@@ -140,9 +216,10 @@ export class WebRTCManager {
       makingOffer: false,
       ignoreOffer: false,
       isSettingRemoteAnswerPending: false,
+      negotiateTimer: null,
       voiceSenders: [],
       screenSenders: [],
-      audioGains: new Map(), // streamId -> { gainNode, analyser, audioEl, userVolume, muted }
+      audioGains: new Map(), // streamId -> { gainNode, analyser, audioEl, kind }
       userVolume: 1,
       localMuted: false,
       remoteScreenStream: null,
@@ -160,26 +237,17 @@ export class WebRTCManager {
       }
     };
 
-    pc.onnegotiationneeded = async () => {
-      try {
-        peerState.makingOffer = true;
-        this._sendStreamMetadata(remoteUserId);
-        await pc.setLocalDescription();
-        this.socket.emit('webrtc:signal', {
-          toUserId: remoteUserId,
-          data: { description: pc.localDescription },
-        });
-      } catch (err) {
-        console.warn('Negotiation error:', err);
-      } finally {
-        peerState.makingOffer = false;
-      }
+    pc.onnegotiationneeded = () => {
+      this._scheduleNegotiation(peerState);
     };
 
     pc.ontrack = (event) => {
       const stream = event.streams?.[0] || new MediaStream([event.track]);
       const kindMeta = this.remoteStreamKinds.get(stream.id);
-      const isScreen = kindMeta === 'screen' || event.track.kind === 'video';
+      const isScreen =
+        kindMeta === 'screen' ||
+        event.track.kind === 'video' ||
+        peerState.remoteScreenStream?.id === stream.id;
 
       if (isScreen) {
         if (event.track.kind === 'video') {
@@ -203,9 +271,15 @@ export class WebRTCManager {
     };
 
     pc.oniceconnectionstatechange = () => {
+      this._emitConnectionSummary();
       if (pc.iceConnectionState === 'failed') {
         pc.restartIce?.();
+        this._scheduleNegotiation(peerState);
       }
+    };
+
+    pc.onconnectionstatechange = () => {
+      this._emitConnectionSummary();
     };
 
     // Attach existing local tracks if any
@@ -216,6 +290,7 @@ export class WebRTCManager {
       this._addStreamToPeer(peerState, this.localScreenStream, 'screen');
     }
 
+    this._emitConnectionSummary();
     return peerState;
   }
 
@@ -249,6 +324,7 @@ export class WebRTCManager {
   }
 
   async _handleSignal({ fromUserId, data }) {
+    await this._iceReady;
     const rid = Number(fromUserId);
     let peer = this.peers.get(rid);
     if (!peer) {
@@ -672,6 +748,7 @@ export class WebRTCManager {
   _closePeer(remoteUserId) {
     const peer = this.peers.get(remoteUserId);
     if (!peer) return;
+    if (peer.negotiateTimer) clearTimeout(peer.negotiateTimer);
     for (const entry of peer.audioGains.values()) {
       entry.audioEl.srcObject = null;
     }
@@ -682,6 +759,7 @@ export class WebRTCManager {
     this.peers.delete(remoteUserId);
     this.remoteSpeakingMap.delete(remoteUserId);
     this._updateDuckingState();
+    this._emitConnectionSummary();
     if (peer.remoteScreenStream) {
       this.onRemoteScreen?.(null);
     }
@@ -693,6 +771,11 @@ export class WebRTCManager {
     clearTimeout(this.duckReleaseTimer);
     this.socket.off('webrtc:signal', this._onSignal);
     this.socket.off('webrtc:stream-meta', this._onStreamMeta);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', this._onUserGestureUnlock);
+      window.removeEventListener('touchstart', this._onUserGestureUnlock);
+      window.removeEventListener('click', this._onUserGestureUnlock);
+    }
     this.disableMicrophone();
     this.stopScreenShare();
     for (const id of Array.from(this.peers.keys())) {

@@ -73,6 +73,7 @@ export default function RoomView({
     typeof window !== 'undefined' ? localStorage.getItem('yahxi_ducking') !== '0' : true
   );
   const [isDucking, setIsDucking] = useState(false);
+  const [p2pState, setP2pState] = useState('idle');
   const [peerVolumes, setPeerVolumes] = useState({});
   const [peerMuted, setPeerMuted] = useState({});
   const [typingUsers, setTypingUsers] = useState([]);
@@ -112,6 +113,7 @@ export default function RoomView({
         });
       },
       onDuckingChange: (ducking) => setIsDucking(Boolean(ducking)),
+      onConnectionStateChange: (state) => setP2pState(state),
       onStats: (s) => setStats(s),
       onScreenEnded: () => {
         setLocalScreenStream(null);
@@ -406,6 +408,8 @@ export default function RoomView({
             theaterMode={theaterMode}
             onToggleTheaterMode={() => setTheaterMode((v) => !v)}
             isDucking={duckingEnabled && isDucking}
+            p2pState={p2pState}
+            onRestartP2P={() => rtcRef.current?.restartAllPeers()}
           />
 
           {/* Bottom Control Dock */}

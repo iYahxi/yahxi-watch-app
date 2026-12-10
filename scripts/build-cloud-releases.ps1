@@ -14,15 +14,24 @@ $env:VITE_SERVER_URL = $cleanUrl
 npm --prefix "$root\client" run build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 2. Configure Capacitor for HTTPS cloud URL & build Android APK
+# 2. Configure Capacitor for live HTTPS cloud URL & build Android APK
+$uri = [System.Uri]$cleanUrl
 $capConfigPath = "$root\client\capacitor.config.json"
 $capConfig = @{
   appId = "com.yahxi.watch"
   appName = "Yahxi Watch"
   webDir = "dist"
   server = @{
+    url = $cleanUrl
     androidScheme = "https"
     cleartext = $true
+    allowNavigation = @(
+      $uri.Host,
+      "*.youtube.com",
+      "*.youtube-nocookie.com",
+      "*.googlevideo.com",
+      "*.ytimg.com"
+    )
   }
 } | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText($capConfigPath, $capConfig, [System.Text.Encoding]::UTF8)

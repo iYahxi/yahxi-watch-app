@@ -46,11 +46,13 @@ export default function StagePlayer({
   theaterMode,
   onToggleTheaterMode,
   isDucking = false,
+  p2pState = 'idle',
+  onRestartP2P,
 }) {
   const stageContainerRef = useRef(null);
   const screenVideoRef = useRef(null);
   const directVideoRef = useRef(null);
-  const ytContainerRef = useRef(null);
+  const ytHostRef = useRef(null);
   const ytPlayerRef = useRef(null);
   const isApplyingRemoteRef = useRef(false);
   const lastVideoIdRef = useRef('');
@@ -63,6 +65,7 @@ export default function StagePlayer({
   const [videoUrlInput, setVideoUrlInput] = useState('');
   const [localMovieUrl, setLocalMovieUrl] = useState('');
   const [showQueue, setShowQueue] = useState(false);
+  const [needsPlayTap, setNeedsPlayTap] = useState(false);
 
   const activeScreenStream = localScreenStream || remoteScreen?.stream || null;
   const isLocalStream = Boolean(localScreenStream);
@@ -79,9 +82,16 @@ export default function StagePlayer({
     }
     if (activeScreenStream) {
       el.muted = true;
-      el.play().catch(() => {});
+      setNeedsPlayTap(false);
+      el.play().catch((err) => {
+        if (err?.name === 'NotAllowedError') {
+          setNeedsPlayTap(true);
+        }
+      });
+    } else {
+      setNeedsPlayTap(false);
     }
-  }, [activeScreenStream]);
+  }, [activeScreenStream, mediaState.mode, localMovieUrl]);
 
   // Subtle instant-return audio ducking for YouTube & Direct/Local Video
   useEffect(() => {
@@ -113,8 +123,11 @@ export default function StagePlayer({
     }
   }, [isDucking]);
 
-  // Initialize / control YouTube IFrame Player
+  // Initialize / control YouTube IFrame Player with stable React host wrapper
   useEffect(() => {
+    let cancelled = false;
+    let pollTimer = null;
+
     if (mediaState.mode !== 'youtube') {
       if (ytPlayerRef.current) {
         try {
@@ -123,6 +136,9 @@ export default function StagePlayer({
         ytPlayerRef.current = null;
         lastVideoIdRef.current = '';
       }
+      if (ytHostRef.current) {
+        ytHostRef.current.innerHTML = '';
+      }
       return;
     }
 
@@ -130,11 +146,17 @@ export default function StagePlayer({
     if (!videoId) return;
 
     function createOrUpdatePlayer() {
-      if (!window.YT || !window.YT.Player || !ytContainerRef.current) return;
+      if (cancelled || !window.YT || !window.YT.Player || !ytHostRef.current) return;
 
       if (!ytPlayerRef.current) {
+        ytHostRef.current.innerHTML = '';
+        const slot = document.createElement('div');
+        slot.style.width = '100%';
+        slot.style.height = '100%';
+        ytHostRef.current.appendChild(slot);
+
         lastVideoIdRef.current = videoId;
-        ytPlayerRef.current = new window.YT.Player(ytContainerRef.current, {
+        ytPlayerRef.current = new window.YT.Player(slot, {
           videoId,
           width: '100%',
           height: '100%',
@@ -143,9 +165,19 @@ export default function StagePlayer({
             playsinline: 1,
             rel: 0,
             modestbranding: 1,
+            enablejsapi: 1,
+            origin: window.location.origin,
           },
           events: {
             onReady: (e) => {
+              const iframe = e.target.getIframe?.();
+              if (iframe) {
+                iframe.setAttribute(
+                  'allow',
+                  'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen'
+                );
+                iframe.setAttribute('allowfullscreen', 'true');
+              }
               applyRemoteYtState(e.target, mediaState);
             },
             onStateChange: (e) => {
@@ -180,13 +212,40 @@ export default function StagePlayer({
     if (window.YT?.Player) {
       createOrUpdatePlayer();
     } else {
+      if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        document.head.appendChild(tag);
+      }
       const prevReady = window.onYouTubeIframeAPIReady;
       window.onYouTubeIframeAPIReady = () => {
         prevReady?.();
         createOrUpdatePlayer();
       };
+      pollTimer = setInterval(() => {
+        if (window.YT?.Player) {
+          clearInterval(pollTimer);
+          createOrUpdatePlayer();
+        }
+      }, 250);
     }
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearInterval(pollTimer);
+    };
   }, [mediaState.mode, mediaState.videoId, mediaState.action, mediaState.currentTime, mediaState.updatedAt]);
+
+  useEffect(() => {
+    return () => {
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch {}
+        ytPlayerRef.current = null;
+      }
+    };
+  }, []);
 
   function applyRemoteYtState(player, state) {
     if (!player || typeof player.getCurrentTime !== 'function') return;
@@ -533,30 +592,59 @@ export default function StagePlayer({
 
       {/* Main Theater Viewport */}
       <div className="stage-viewport" ref={stageContainerRef}>
-        {/* Live Telemetry HUD */}
-        {stats && (mediaState.mode === 'screen' || remoteScreen || localScreenStream) && (
-          <div className="stage-hud">
-            {stats.width && stats.height && (
+        {/* Live Telemetry & P2P HUD */}
+        {(stats || mediaState.mode === 'screen') && (
+          <div className="stage-hud" style={{ pointerEvents: 'auto' }}>
+            {mediaState.mode === 'screen' && p2pState !== 'idle' && (
+              <span className="badge">
+                P2P: {p2pState === 'connected' ? 'Bağlı' : p2pState === 'failed' ? 'Koptu' : 'Bağlanıyor'}
+              </span>
+            )}
+            {mediaState.mode === 'screen' && p2pState === 'failed' && onRestartP2P && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ minHeight: 26, padding: '0 10px', fontSize: '0.75rem' }}
+                onClick={onRestartP2P}
+              >
+                <RefreshCw size={12} /> Yenile
+              </button>
+            )}
+            {stats?.width && stats?.height && (
               <span className="badge">
                 {stats.width}×{stats.height}
               </span>
             )}
-            {stats.fps != null && <span className="badge">{stats.fps} FPS</span>}
-            {stats.rttMs != null && <span className="badge">{stats.rttMs} ms gecikme</span>}
-            {stats.mbps != null && <span className="badge">{stats.mbps} Mbps</span>}
+            {stats?.fps != null && <span className="badge">{stats.fps} FPS</span>}
+            {stats?.rttMs != null && <span className="badge">{stats.rttMs} ms gecikme</span>}
+            {stats?.mbps != null && <span className="badge">{stats.mbps} Mbps</span>}
           </div>
         )}
 
         {/* Screen / P2P Movie Stream */}
         {mediaState.mode === 'screen' && (
           activeScreenStream ? (
-            <video
-              ref={screenVideoRef}
-              className="stage-video"
-              autoPlay
-              playsInline
-              muted
-            />
+            <>
+              <video
+                ref={screenVideoRef}
+                className="stage-video"
+                autoPlay
+                playsInline
+                muted
+              />
+              {needsPlayTap && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  style={{ position: 'absolute', zIndex: 10 }}
+                  onClick={() => {
+                    screenVideoRef.current?.play().then(() => setNeedsPlayTap(false)).catch(() => {});
+                  }}
+                >
+                  <Play size={20} /> Yayını Başlat
+                </button>
+              )}
+            </>
           ) : (
             <div className="stage-empty">
               <img src="/assets/splash-desktop.jpg" alt="" className="stage-empty-bg" />
@@ -581,9 +669,7 @@ export default function StagePlayer({
         {/* YouTube Player */}
         {mediaState.mode === 'youtube' && (
           mediaState.videoId ? (
-            <div style={{ position: 'relative', width: '100%', height: '100%', flex: 1 }}>
-              <div ref={ytContainerRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
-            </div>
+            <div ref={ytHostRef} className="yt-host" />
           ) : (
             <div className="stage-empty">
               <img src="/assets/splash-desktop.jpg" alt="" className="stage-empty-bg" />
