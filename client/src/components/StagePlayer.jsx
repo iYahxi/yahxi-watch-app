@@ -45,6 +45,7 @@ export default function StagePlayer({
   reactions,
   theaterMode,
   onToggleTheaterMode,
+  isDucking = false,
 }) {
   const stageContainerRef = useRef(null);
   const screenVideoRef = useRef(null);
@@ -53,6 +54,10 @@ export default function StagePlayer({
   const ytPlayerRef = useRef(null);
   const isApplyingRemoteRef = useRef(false);
   const lastVideoIdRef = useRef('');
+  const baseYtVolRef = useRef(100);
+  const ytDuckedRef = useRef(false);
+  const baseVideoVolRef = useRef(1);
+  const videoDuckedRef = useRef(false);
 
   const [ytInput, setYtInput] = useState('');
   const [videoUrlInput, setVideoUrlInput] = useState('');
@@ -65,7 +70,7 @@ export default function StagePlayer({
     typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia
   );
 
-  // Attach WebRTC stream to screen video element
+  // Attach WebRTC stream to screen video element (audio handled via WebRTCManager GainNode)
   useEffect(() => {
     const el = screenVideoRef.current;
     if (!el) return;
@@ -73,10 +78,40 @@ export default function StagePlayer({
       el.srcObject = activeScreenStream || null;
     }
     if (activeScreenStream) {
-      el.muted = isLocalStream;
+      el.muted = true;
       el.play().catch(() => {});
     }
-  }, [activeScreenStream, isLocalStream]);
+  }, [activeScreenStream]);
+
+  // Subtle instant-return audio ducking for YouTube & Direct/Local Video
+  useEffect(() => {
+    const yt = ytPlayerRef.current;
+    if (yt && typeof yt.setVolume === 'function') {
+      try {
+        if (isDucking && !ytDuckedRef.current) {
+          const cur = typeof yt.getVolume === 'function' ? yt.getVolume() : 100;
+          baseYtVolRef.current = Number.isFinite(cur) ? cur : 100;
+          ytDuckedRef.current = true;
+          yt.setVolume(Math.max(5, Math.round(baseYtVolRef.current * 0.72)));
+        } else if (!isDucking && ytDuckedRef.current) {
+          yt.setVolume(baseYtVolRef.current);
+          ytDuckedRef.current = false;
+        }
+      } catch {}
+    }
+
+    const dv = directVideoRef.current;
+    if (dv) {
+      if (isDucking && !videoDuckedRef.current) {
+        baseVideoVolRef.current = dv.volume ?? 1;
+        videoDuckedRef.current = true;
+        dv.volume = Math.max(0.05, Number((baseVideoVolRef.current * 0.72).toFixed(3)));
+      } else if (!isDucking && videoDuckedRef.current) {
+        dv.volume = baseVideoVolRef.current;
+        videoDuckedRef.current = false;
+      }
+    }
+  }, [isDucking]);
 
   // Initialize / control YouTube IFrame Player
   useEffect(() => {
@@ -520,7 +555,7 @@ export default function StagePlayer({
               className="stage-video"
               autoPlay
               playsInline
-              muted={isLocalStream}
+              muted
             />
           ) : (
             <div className="stage-empty">
@@ -579,6 +614,7 @@ export default function StagePlayer({
               className="stage-video"
               autoPlay
               playsInline
+              muted
             />
           ) : mediaState.videoUrl ? (
             <video

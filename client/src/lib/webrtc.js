@@ -45,11 +45,12 @@ export const SCREEN_PRESETS = {
 };
 
 export class WebRTCManager {
-  constructor({ socket, myUserId, onRemoteScreen, onSpeakingChange, onStats, onScreenEnded }) {
+  constructor({ socket, myUserId, onRemoteScreen, onSpeakingChange, onDuckingChange, onStats, onScreenEnded }) {
     this.socket = socket;
     this.myUserId = Number(myUserId);
     this.onRemoteScreen = onRemoteScreen;
     this.onSpeakingChange = onSpeakingChange;
+    this.onDuckingChange = onDuckingChange;
     this.onStats = onStats;
     this.onScreenEnded = onScreenEnded;
 
@@ -63,6 +64,13 @@ export class WebRTCManager {
     this.masterVolume = 1;
     this.deafened = false;
 
+    this.duckingEnabled = true;
+    this.duckRatio = 0.72;
+    this.isDucking = false;
+    this.mySpeaking = false;
+    this.remoteSpeakingMap = new Map();
+    this.duckReleaseTimer = null;
+
     this.audioCtx = null;
     this.voiceAnalyser = null;
     this.statsTimer = null;
@@ -75,7 +83,7 @@ export class WebRTCManager {
     this.socket.on('webrtc:signal', this._onSignal);
     this.socket.on('webrtc:stream-meta', this._onStreamMeta);
 
-    this.speakingTimer = setInterval(() => this._pollSpeakingLevels(), 140);
+    this.speakingTimer = setInterval(() => this._pollSpeakingLevels(), 80);
     this.statsTimer = setInterval(() => this._pollStats(), 1000);
     this.loadIceServers();
   }
@@ -325,14 +333,65 @@ export class WebRTCManager {
   }
 
   _applyPeerGain(peerState) {
-    const effective = this.deafened || peerState.localMuted ? 0 : peerState.userVolume * this.masterVolume;
+    const baseEffective = this.deafened || peerState.localMuted ? 0 : peerState.userVolume * this.masterVolume;
+    const duckFactor = this.duckingEnabled && this.isDucking ? this.duckRatio : 1;
+
     for (const entry of peerState.audioGains.values()) {
+      const target = entry.kind === 'screen' ? baseEffective * duckFactor : baseEffective;
       if (entry.gainNode) {
-        entry.gainNode.gain.value = Math.max(0, Math.min(2.5, effective));
+        const clamped = Math.max(0, Math.min(2.5, target));
+        if (this.audioCtx) {
+          entry.gainNode.gain.setTargetAtTime(clamped, this.audioCtx.currentTime, 0.035);
+        } else {
+          entry.gainNode.gain.value = clamped;
+        }
       } else {
-        entry.audioEl.volume = Math.max(0, Math.min(1, effective));
-        entry.audioEl.muted = effective === 0;
+        entry.audioEl.volume = Math.max(0, Math.min(1, target));
+        entry.audioEl.muted = target === 0;
       }
+    }
+  }
+
+  _applyAllPeerGains() {
+    for (const peer of this.peers.values()) {
+      this._applyPeerGain(peer);
+    }
+  }
+
+  setDuckingEnabled(enabled) {
+    this.duckingEnabled = Boolean(enabled);
+    if (!this.duckingEnabled && this.isDucking) {
+      clearTimeout(this.duckReleaseTimer);
+      this.duckReleaseTimer = null;
+      this.isDucking = false;
+      this._applyAllPeerGains();
+      this.onDuckingChange?.(false);
+    } else {
+      this._updateDuckingState();
+    }
+  }
+
+  _updateDuckingState() {
+    const anyoneSpeaking =
+      this.mySpeaking || Array.from(this.remoteSpeakingMap.values()).some(Boolean);
+
+    if (this.duckingEnabled && anyoneSpeaking) {
+      if (this.duckReleaseTimer) {
+        clearTimeout(this.duckReleaseTimer);
+        this.duckReleaseTimer = null;
+      }
+      if (!this.isDucking) {
+        this.isDucking = true;
+        this._applyAllPeerGains();
+        this.onDuckingChange?.(true);
+      }
+    } else if (this.isDucking && !this.duckReleaseTimer) {
+      this.duckReleaseTimer = setTimeout(() => {
+        this.duckReleaseTimer = null;
+        this.isDucking = false;
+        this._applyAllPeerGains();
+        this.onDuckingChange?.(false);
+      }, 150);
     }
   }
 
@@ -412,7 +471,9 @@ export class WebRTCManager {
     this.localVoiceStream.getTracks().forEach((t) => t.stop());
     this.localVoiceStream = null;
     this.voiceAnalyser = null;
+    this.mySpeaking = false;
     this.onSpeakingChange?.(this.myUserId, false);
+    this._updateDuckingState();
   }
 
   async startScreenShare({ preset = 'unlimited', includeAudio = true, contentHint = 'motion' } = {}) {
@@ -525,7 +586,11 @@ export class WebRTCManager {
       let sum = 0;
       for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
       const avg = sum / dataArray.length;
-      this.onSpeakingChange?.(this.myUserId, avg > 14);
+      const speaking = avg > 14;
+      this.mySpeaking = speaking;
+      this.onSpeakingChange?.(this.myUserId, speaking);
+    } else {
+      this.mySpeaking = false;
     }
 
     for (const peer of this.peers.values()) {
@@ -541,8 +606,11 @@ export class WebRTCManager {
           }
         }
       }
+      this.remoteSpeakingMap.set(peer.remoteUserId, speaking);
       this.onSpeakingChange?.(peer.remoteUserId, speaking);
     }
+
+    this._updateDuckingState();
   }
 
   async _pollStats() {
@@ -612,6 +680,8 @@ export class WebRTCManager {
       peer.pc.close();
     } catch {}
     this.peers.delete(remoteUserId);
+    this.remoteSpeakingMap.delete(remoteUserId);
+    this._updateDuckingState();
     if (peer.remoteScreenStream) {
       this.onRemoteScreen?.(null);
     }
@@ -620,6 +690,7 @@ export class WebRTCManager {
   destroy() {
     clearInterval(this.speakingTimer);
     clearInterval(this.statsTimer);
+    clearTimeout(this.duckReleaseTimer);
     this.socket.off('webrtc:signal', this._onSignal);
     this.socket.off('webrtc:stream-meta', this._onStreamMeta);
     this.disableMicrophone();

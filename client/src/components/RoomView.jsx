@@ -15,6 +15,7 @@ import {
   Settings,
   UserPlus,
   SlidersHorizontal,
+  AudioLines,
 } from 'lucide-react';
 import { getServerBaseUrl } from '../lib/api';
 import { WebRTCManager } from '../lib/webrtc';
@@ -68,6 +69,10 @@ export default function RoomView({
   const [contentHint, setContentHint] = useState('motion');
 
   const [speakingMap, setSpeakingMap] = useState({});
+  const [duckingEnabled, setDuckingEnabled] = useState(() =>
+    typeof window !== 'undefined' ? localStorage.getItem('yahxi_ducking') !== '0' : true
+  );
+  const [isDucking, setIsDucking] = useState(false);
   const [peerVolumes, setPeerVolumes] = useState({});
   const [peerMuted, setPeerMuted] = useState({});
   const [typingUsers, setTypingUsers] = useState([]);
@@ -106,6 +111,7 @@ export default function RoomView({
           return { ...prev, [uid]: isSpeaking };
         });
       },
+      onDuckingChange: (ducking) => setIsDucking(Boolean(ducking)),
       onStats: (s) => setStats(s),
       onScreenEnded: () => {
         setLocalScreenStream(null);
@@ -113,6 +119,7 @@ export default function RoomView({
       },
     });
     rtcRef.current = rtc;
+    rtc.setDuckingEnabled(duckingEnabled);
     rtc.syncParticipants(participantsRef.current);
 
     return () => {
@@ -120,6 +127,11 @@ export default function RoomView({
       rtcRef.current = null;
     };
   }, [socket, user.id]);
+
+  useEffect(() => {
+    rtcRef.current?.setDuckingEnabled(duckingEnabled);
+    localStorage.setItem('yahxi_ducking', duckingEnabled ? '1' : '0');
+  }, [duckingEnabled]);
 
   useEffect(() => {
     rtcRef.current?.syncParticipants(participants);
@@ -393,6 +405,7 @@ export default function RoomView({
             reactions={reactions}
             theaterMode={theaterMode}
             onToggleTheaterMode={() => setTheaterMode((v) => !v)}
+            isDucking={duckingEnabled && isDucking}
           />
 
           {/* Bottom Control Dock */}
@@ -444,6 +457,16 @@ export default function RoomView({
                   {deafened ? '0%' : `${Math.round(masterVolume * 100)}%`}
                 </span>
               </div>
+
+              <button
+                type="button"
+                className={`btn btn-sm ${duckingEnabled ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setDuckingEnabled((v) => !v)}
+                title="Biri konuşurken film/video sesini hafifçe azaltır, susunca anında eski haline döndürür"
+              >
+                <AudioLines size={15} />
+                <span>{duckingEnabled ? (isDucking ? 'Ses Kısıldı' : 'Konuşunca Kıs') : 'Kısma Kapalı'}</span>
+              </button>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
