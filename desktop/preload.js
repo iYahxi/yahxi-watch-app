@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld('yahxiDesktop', {
   selectScreenSource: (opts) => ipcRenderer.invoke('yahxi:select-screen-source', opts),
   getSettings: () => ipcRenderer.invoke('yahxi:get-settings'),
   setSettings: (opts) => ipcRenderer.invoke('yahxi:set-settings', opts),
+  notify: (payload) => ipcRenderer.invoke('yahxi:notify', payload),
 });

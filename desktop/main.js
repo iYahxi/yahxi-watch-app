@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, desktopCapturer, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, session, desktopCapturer, shell, ipcMain, Notification } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -107,6 +107,30 @@ function setupIpc() {
       sourceId: opts.sourceId || null,
       includeAudio: opts.includeAudio !== false,
     };
+    return { ok: true };
+  });
+
+  ipcMain.handle('yahxi:notify', (_event, payload = {}) => {
+    try {
+      if (Notification.isSupported()) {
+        const notif = new Notification({
+          title: String(payload.title || 'Yahxi Watch'),
+          body: String(payload.body || ''),
+          icon: path.join(__dirname, 'assets', 'icon.png'),
+        });
+        notif.on('click', () => {
+          if (mainWindow) {
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.show();
+            mainWindow.focus();
+          }
+        });
+        notif.show();
+      }
+      if (mainWindow && !mainWindow.isFocused()) {
+        mainWindow.flashFrame(true);
+      }
+    } catch {}
     return { ok: true };
   });
 }

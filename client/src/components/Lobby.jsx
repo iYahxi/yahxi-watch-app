@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   Users,
@@ -17,6 +17,7 @@ import {
   User,
   Sparkles,
   ShieldCheck,
+  LogOut,
 } from 'lucide-react';
 import { apiFetch, resolveMediaUrl } from '../lib/api';
 import ThemeSwitcher from './ThemeSwitcher';
@@ -31,6 +32,7 @@ export default function Lobby({
   friendBadgeCount,
   onBadgeCount,
   onOpenProfile,
+  onLogout,
   onJoinRoom,
 }) {
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'create' | 'friends'
@@ -38,9 +40,11 @@ export default function Lobby({
   const [loadingRooms, setLoadingRooms] = useState(true);
   const [joinInput, setJoinInput] = useState('');
   const [joinError, setJoinError] = useState('');
+  const joinInputRef = useRef(null);
 
   // Room Studio state
   const [title, setTitle] = useState(`${user.displayName} Sinema Odası`);
+  const [description, setDescription] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [maxUsers, setMaxUsers] = useState(2);
   const [passcode, setPasscode] = useState('');
@@ -120,6 +124,7 @@ export default function Lobby({
         method: 'POST',
         body: {
           title: title.trim() || `${user.displayName} Odası`,
+          description: description.trim().slice(0, 240),
           isPublic,
           maxUsers: Number(maxUsers),
           passcode: passcode.trim(),
@@ -251,19 +256,30 @@ export default function Lobby({
             <ThemeSwitcher theme={theme} onChange={onThemeChange} />
           </div>
 
-          <button type="button" className="rail-profile-btn" onClick={onOpenProfile}>
-            <img
-              src={resolveMediaUrl(user.avatarUrl)}
-              alt={user.displayName}
-              style={{ width: 42, height: 42, borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--accent)' }}
-            />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: '0.94rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {user.displayName}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="rail-profile-btn" style={{ flex: 1 }} onClick={onOpenProfile}>
+              <img
+                src={resolveMediaUrl(user.avatarUrl)}
+                alt={user.displayName}
+                style={{ width: 42, height: 42, borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--accent)' }}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: '0.94rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {user.displayName}
+                </div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>@{user.username}</div>
               </div>
-              <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>@{user.username} • Ayarlar</div>
-            </div>
-          </button>
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-icon"
+              onClick={onLogout}
+              title="Çıkış Yap / Hesap Değiştir"
+              style={{ height: 'auto', minHeight: 48 }}
+            >
+              <LogOut size={18} />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -281,6 +297,9 @@ export default function Lobby({
               alt={user.displayName}
               style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }}
             />
+          </button>
+          <button type="button" className="btn btn-danger btn-icon" onClick={onLogout} title="Çıkış Yap">
+            <LogOut size={17} />
           </button>
         </div>
       </header>
@@ -315,6 +334,14 @@ export default function Lobby({
                   <button
                     type="button"
                     className="btn btn-secondary btn-lg"
+                    style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', borderColor: 'rgba(255,255,255,0.32)' }}
+                    onClick={() => joinInputRef.current?.focus()}
+                  >
+                    <Tv size={19} /> Kodla Odaya Katıl
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-lg"
                     style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', borderColor: 'rgba(255,255,255,0.28)' }}
                     onClick={() => createQuickRoom('screen', 'Hızlı Sinema')}
                     disabled={creating}
@@ -325,27 +352,27 @@ export default function Lobby({
               </div>
             </section>
 
-            {/* Mobile Quick Join Card (shown neatly on <= 1023px where left rail is hidden) */}
-            {window.innerWidth <= 1023 && (
-              <section className="glass-panel" style={{ borderRadius: 22, padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ fontWeight: 700, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Tv size={18} style={{ color: 'var(--accent)' }} />
-                  Davet Kodu veya Linkle Katıl
-                </div>
-                <form onSubmit={handleJoinSubmit} style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    className="input"
-                    placeholder="Oda kodu (ör. YHX4K9P) veya link..."
-                    value={joinInput}
-                    onChange={(e) => setJoinInput(e.target.value)}
-                  />
-                  <button type="submit" className="btn btn-primary">
-                    Gir <ArrowRight size={17} />
-                  </button>
-                </form>
-                {joinError && <div style={{ color: 'var(--danger)', fontSize: '0.84rem', fontWeight: 600 }}>{joinError}</div>}
-              </section>
-            )}
+            {/* Always-Visible Quick Join Room Card (Desktop & Mobile) */}
+            <section className="glass-panel" style={{ borderRadius: 22, padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontWeight: 800, fontSize: '1.08rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Tv size={19} style={{ color: 'var(--accent)' }} />
+                Davet Kodu veya Link ile Odaya Katıl
+              </div>
+              <form onSubmit={handleJoinSubmit} style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <input
+                  ref={joinInputRef}
+                  className="input"
+                  style={{ flex: 1, minWidth: 200 }}
+                  placeholder="Oda kodu (ör. YHX4K9P) veya davet linki yapıştır..."
+                  value={joinInput}
+                  onChange={(e) => setJoinInput(e.target.value)}
+                />
+                <button type="submit" className="btn btn-primary btn-lg" style={{ minHeight: 48 }}>
+                  Odaya Katıl <ArrowRight size={18} />
+                </button>
+              </form>
+              {joinError && <div style={{ color: 'var(--danger)', fontSize: '0.88rem', fontWeight: 600 }}>{joinError}</div>}
+            </section>
 
             {!isCloudMode && lanUrls.length > 0 && (
               <section
@@ -495,7 +522,12 @@ export default function Lobby({
                           </span>
                         </div>
 
-                        <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                        <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                          {room.description && (
+                            <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                              {room.description}
+                            </div>
+                          )}
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                               <img
@@ -563,6 +595,21 @@ export default function Lobby({
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Örn: Hafta Sonu Film Gecesi"
                     required
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: 8 }}>
+                    Oda Açıklaması (İsteğe bağlı)
+                  </label>
+                  <textarea
+                    className="input"
+                    rows={2}
+                    maxLength={240}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Örn: Bu akşam Matrix izliyoruz, mikrofonlar açık!"
+                    style={{ resize: 'vertical', minHeight: 74 }}
                   />
                 </div>
 
@@ -686,6 +733,11 @@ export default function Lobby({
                       <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
                         {isPublic ? 'Herkese Açık Oda' : 'Özel Kodlu Oda'}
                       </div>
+                      {description && (
+                        <div style={{ fontSize: '0.84rem', color: 'var(--text-primary)', marginTop: 6 }}>
+                          {description}
+                        </div>
+                      )}
                     </div>
                     <span className="badge badge-accent">1/{maxUsers} Kişi</span>
                   </div>

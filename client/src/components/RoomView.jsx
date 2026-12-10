@@ -16,9 +16,25 @@ import {
   UserPlus,
   SlidersHorizontal,
   AudioLines,
+  Bell,
+  BellOff,
 } from 'lucide-react';
 import { getServerBaseUrl } from '../lib/api';
 import { WebRTCManager } from '../lib/webrtc';
+import {
+  isUiSoundsEnabled,
+  setUiSoundsEnabled,
+  playMicOn,
+  playMicOff,
+  playDeafenOn,
+  playDeafenOff,
+  playShareStart,
+  playShareStop,
+  playUserJoin,
+  playUserLeave,
+  playMessageIn,
+} from '../lib/sounds';
+import { requestNotificationPermission, notifyIncomingMessage } from '../lib/notifications';
 import ThemeSwitcher from './ThemeSwitcher';
 import StagePlayer from './StagePlayer';
 import ChatPanel from './ChatPanel';
@@ -74,6 +90,9 @@ export default function RoomView({
   );
   const [isDucking, setIsDucking] = useState(false);
   const [p2pState, setP2pState] = useState('idle');
+  const [viewerQuality, setViewerQuality] = useState('unlimited');
+  const [uiSounds, setUiSounds] = useState(() => isUiSoundsEnabled());
+  const [unreadChat, setUnreadChat] = useState(0);
   const [peerVolumes, setPeerVolumes] = useState({});
   const [peerMuted, setPeerMuted] = useState({});
   const [typingUsers, setTypingUsers] = useState([]);
@@ -82,6 +101,10 @@ export default function RoomView({
   const rtcRef = useRef(null);
   const participantsRef = useRef(participants);
   participantsRef.current = participants;
+  const sidebarTabRef = useRef(sidebarTab);
+  sidebarTabRef.current = sidebarTab;
+  const theaterModeRef = useRef(theaterMode);
+  theaterModeRef.current = theaterMode;
 
   const isHost = room.hostId === user.id;
   const me = participants.find((p) => p.userId === user.id);
@@ -123,6 +146,7 @@ export default function RoomView({
     rtcRef.current = rtc;
     rtc.setDuckingEnabled(duckingEnabled);
     rtc.syncParticipants(participantsRef.current);
+    requestNotificationPermission();
 
     return () => {
       rtc.destroy();
@@ -150,7 +174,40 @@ export default function RoomView({
     const onRoomUpdated = ({ room: updated }) => setRoom(updated);
     const onMediaSync = ({ mediaState: next }) => setMediaState(next);
     const onQueue = ({ queue: q }) => setQueue(q);
-    const onChatMsg = (msg) => setMessages((prev) => [...prev.slice(-199), msg]);
+    const onChatMsg = (msg) => {
+      setMessages((prev) => [...prev.slice(-199), msg]);
+
+      if (msg.type === 'system') {
+        if (msg.mediaMime === 'system/join' || /odaya katıldı/i.test(msg.content || '')) {
+          playUserJoin();
+        } else if (
+          msg.mediaMime === 'system/leave' ||
+          /odadan ayrıldı|odadan çıkarıldı|odadan yasaklandı/i.test(msg.content || '')
+        ) {
+          playUserLeave();
+        }
+        return;
+      }
+
+      if (msg.userId !== user.id) {
+        playMessageIn();
+        if (sidebarTabRef.current !== 'chat' || theaterModeRef.current) {
+          setUnreadChat((c) => c + 1);
+        }
+        if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
+          const bodyText =
+            msg.type === 'image'
+              ? '📷 Bir fotoğraf gönderdi'
+              : msg.type === 'video'
+              ? '🎬 Bir video gönderdi'
+              : msg.content;
+          notifyIncomingMessage({
+            title: `${msg.displayName} • ${room.title}`,
+            body: bodyText,
+          });
+        }
+      }
+    };
     const onTyping = ({ userId: uid, displayName, isTyping }) => {
       setTypingUsers((prev) => {
         const filtered = prev.filter((u) => u.userId !== uid);
@@ -215,6 +272,7 @@ export default function RoomView({
     if (micOn) {
       rtcRef.current?.disableMicrophone();
       setMicOn(false);
+      playMicOff();
       socket.emit('room:state-update', { micOn: false });
       return;
     }
@@ -225,6 +283,7 @@ export default function RoomView({
         noiseSuppression,
       });
       setMicOn(true);
+      playMicOn();
       socket.emit('room:state-update', { micOn: true });
       refreshAudioDevices();
     } catch (err) {
@@ -235,6 +294,8 @@ export default function RoomView({
   function toggleDeafen() {
     const next = !deafened;
     setDeafened(next);
+    if (next) playDeafenOn();
+    else playDeafenOff();
     rtcRef.current?.setDeafened(next);
     socket.emit('room:state-update', { deafened: next });
   }
@@ -263,6 +324,7 @@ export default function RoomView({
         contentHint,
       });
       setLocalScreenStream(stream);
+      playShareStart();
       socket.emit('room:state-update', { sharing: true });
       socket.emit('media:set-mode', { mode: 'screen' });
     } catch (err) {
@@ -287,6 +349,7 @@ export default function RoomView({
   function stopScreenShare() {
     rtcRef.current?.stopScreenShare();
     setLocalScreenStream(null);
+    playShareStop();
     socket.emit('room:state-update', { sharing: false });
   }
 
@@ -327,8 +390,9 @@ export default function RoomView({
             <div style={{ fontWeight: 800, fontSize: '0.98rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {room.title}
             </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {participants.length}/{room.maxUsers} Kişi • {room.isPublic ? 'Herkese Açık' : 'Özel Oda'}
+              {room.description ? ` • ${room.description}` : ''}
             </div>
           </div>
         </div>
@@ -410,6 +474,20 @@ export default function RoomView({
             isDucking={duckingEnabled && isDucking}
             p2pState={p2pState}
             onRestartP2P={() => rtcRef.current?.restartAllPeers()}
+            micOn={micOn}
+            onToggleMic={toggleMic}
+            deafened={deafened}
+            onToggleDeafen={toggleDeafen}
+            masterVolume={masterVolume}
+            onMasterVolumeChange={handleMasterVolume}
+            viewerQuality={viewerQuality}
+            onViewerQualityChange={(q) => {
+              setViewerQuality(q);
+              if (remoteScreen?.userId) {
+                rtcRef.current?.requestRemoteQuality(remoteScreen.userId, q);
+              }
+            }}
+            onSharerQualityChange={(q) => rtcRef.current?.updateLocalScreenQuality(q)}
           />
 
           {/* Bottom Control Dock */}
@@ -510,6 +588,19 @@ export default function RoomView({
                 </button>
               )}
 
+              <button
+                type="button"
+                className={`btn btn-icon ${uiSounds ? 'btn-secondary' : 'btn-danger'}`}
+                onClick={() => {
+                  const next = !uiSounds;
+                  setUiSounds(next);
+                  setUiSoundsEnabled(next);
+                }}
+                title={uiSounds ? 'Arayüz Sesleri Açık' : 'Arayüz Sesleri Kapalı'}
+              >
+                {uiSounds ? <Bell size={16} /> : <BellOff size={16} />}
+              </button>
+
               {isHost && (
                 <button
                   type="button"
@@ -566,9 +657,17 @@ export default function RoomView({
             <button
               type="button"
               className={`sidebar-tab ${sidebarTab === 'chat' ? 'active' : ''}`}
-              onClick={() => setSidebarTab('chat')}
+              onClick={() => {
+                setSidebarTab('chat');
+                setUnreadChat(0);
+              }}
             >
               <MessageSquare size={15} /> Sohbet
+              {unreadChat > 0 && (
+                <span className="badge badge-live" style={{ padding: '1px 7px', fontSize: '0.72rem' }}>
+                  {unreadChat}
+                </span>
+              )}
             </button>
             <button
               type="button"

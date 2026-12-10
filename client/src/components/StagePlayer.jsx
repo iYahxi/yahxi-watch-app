@@ -5,6 +5,7 @@ import {
   Youtube,
   Film,
   Maximize2,
+  Minimize2,
   PictureInPicture2,
   ListPlus,
   Play,
@@ -13,6 +14,14 @@ import {
   Upload,
   PanelRightClose,
   PanelRightOpen,
+  Mic,
+  MicOff,
+  Headphones,
+  HeadphoneOff,
+  Volume2,
+  Volume1,
+  Scaling,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { SCREEN_PRESETS } from '../lib/webrtc';
 
@@ -48,6 +57,15 @@ export default function StagePlayer({
   isDucking = false,
   p2pState = 'idle',
   onRestartP2P,
+  micOn = false,
+  onToggleMic,
+  deafened = false,
+  onToggleDeafen,
+  masterVolume = 1,
+  onMasterVolumeChange,
+  viewerQuality = 'unlimited',
+  onViewerQualityChange,
+  onSharerQualityChange,
 }) {
   const stageContainerRef = useRef(null);
   const screenVideoRef = useRef(null);
@@ -60,12 +78,17 @@ export default function StagePlayer({
   const ytDuckedRef = useRef(false);
   const baseVideoVolRef = useRef(1);
   const videoDuckedRef = useRef(false);
+  const hudHideTimerRef = useRef(null);
 
   const [ytInput, setYtInput] = useState('');
   const [videoUrlInput, setVideoUrlInput] = useState('');
   const [localMovieUrl, setLocalMovieUrl] = useState('');
   const [showQueue, setShowQueue] = useState(false);
   const [needsPlayTap, setNeedsPlayTap] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  const [hudVisible, setHudVisible] = useState(false);
+  const [videoFit, setVideoFit] = useState('contain'); // 'contain' | 'cover'
 
   const activeScreenStream = localScreenStream || remoteScreen?.stream || null;
   const isLocalStream = Boolean(localScreenStream);
@@ -362,14 +385,74 @@ export default function StagePlayer({
     e.target.value = '';
   }
 
-  function toggleFullscreen() {
+  useEffect(() => {
+    const onFsChange = () => {
+      const nativeFs = Boolean(document.fullscreenElement);
+      setIsFullscreen(nativeFs || pseudoFullscreen);
+      if (!nativeFs && !pseudoFullscreen) {
+        setHudVisible(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [pseudoFullscreen]);
+
+  useEffect(() => {
+    setIsFullscreen(Boolean(document.fullscreenElement) || pseudoFullscreen);
+  }, [pseudoFullscreen]);
+
+  function showHudTemporarily() {
+    setHudVisible(true);
+    clearTimeout(hudHideTimerRef.current);
+    hudHideTimerRef.current = setTimeout(() => {
+      setHudVisible(false);
+    }, 4200);
+  }
+
+  function handleStageTap(e) {
+    if (!isFullscreen) return;
+    if (e.target.closest('.fs-hud-bar') || e.target.closest('.fs-hud-toggle-pill') || e.target.closest('button, select, input, label')) {
+      showHudTemporarily();
+      return;
+    }
+    if (hudVisible) {
+      clearTimeout(hudHideTimerRef.current);
+      setHudVisible(false);
+    } else {
+      showHudTemporarily();
+    }
+  }
+
+  async function toggleFullscreen() {
     const el = stageContainerRef.current;
     if (!el) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else {
-      el.requestFullscreen?.().catch(() => {});
+
+    if (document.fullscreenElement || pseudoFullscreen) {
+      setPseudoFullscreen(false);
+      setHudVisible(false);
+      clearTimeout(hudHideTimerRef.current);
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
+      try {
+        window.screen?.orientation?.unlock?.();
+      } catch {}
+      return;
     }
+
+    try {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      } else {
+        setPseudoFullscreen(true);
+      }
+    } catch {
+      setPseudoFullscreen(true);
+    }
+    try {
+      await window.screen?.orientation?.lock?.('landscape');
+    } catch {}
+    showHudTemporarily();
   }
 
   function togglePip() {
@@ -436,19 +519,38 @@ export default function StagePlayer({
       {/* Mode Specific Controls */}
       {mediaState.mode === 'screen' && (
         <div className="glass-panel" style={{ borderRadius: 18, padding: '10px 14px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-          <select
-            className="input"
-            style={{ width: 'auto', minHeight: 42, padding: '6px 12px' }}
-            value={screenPreset}
-            onChange={(e) => onScreenPresetChange(e.target.value)}
-            disabled={Boolean(localScreenStream)}
-          >
-            {Object.entries(SCREEN_PRESETS).map(([key, cfg]) => (
-              <option key={key} value={key}>
-                {cfg.label}
-              </option>
-            ))}
-          </select>
+          {localScreenStream || !remoteScreen ? (
+            <select
+              className="input"
+              style={{ width: 'auto', minHeight: 42, padding: '6px 12px' }}
+              value={screenPreset}
+              onChange={(e) => {
+                onScreenPresetChange(e.target.value);
+                if (localScreenStream) onSharerQualityChange?.(e.target.value);
+              }}
+              title="Yayın Çözünürlüğü ve FPS"
+            >
+              {Object.entries(SCREEN_PRESETS).map(([key, cfg]) => (
+                <option key={key} value={key}>
+                  Yayın: {cfg.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select
+              className="input"
+              style={{ width: 'auto', minHeight: 42, padding: '6px 12px' }}
+              value={viewerQuality}
+              onChange={(e) => onViewerQualityChange?.(e.target.value)}
+              title="İzlediğin yayının çözünürlük ve FPS'ini canlı değiştir"
+            >
+              {Object.entries(SCREEN_PRESETS).map(([key, cfg]) => (
+                <option key={key} value={key}>
+                  İzleme: {cfg.label}
+                </option>
+              ))}
+            </select>
+          )}
 
           <select
             className="input"
@@ -591,7 +693,11 @@ export default function StagePlayer({
       )}
 
       {/* Main Theater Viewport */}
-      <div className="stage-viewport" ref={stageContainerRef}>
+      <div
+        className={`stage-viewport ${pseudoFullscreen ? 'pseudo-fullscreen' : ''}`}
+        ref={stageContainerRef}
+        onClick={handleStageTap}
+      >
         {/* Live Telemetry & P2P HUD */}
         {(stats || mediaState.mode === 'screen') && (
           <div className="stage-hud" style={{ pointerEvents: 'auto' }}>
@@ -627,7 +733,7 @@ export default function StagePlayer({
             <>
               <video
                 ref={screenVideoRef}
-                className="stage-video"
+                className={`stage-video ${videoFit === 'cover' ? 'fit-cover' : ''}`}
                 autoPlay
                 playsInline
                 muted
@@ -692,12 +798,12 @@ export default function StagePlayer({
               src={localMovieUrl}
               controls
               playsInline
-              className="stage-video"
+              className={`stage-video ${videoFit === 'cover' ? 'fit-cover' : ''}`}
             />
           ) : remoteScreen?.stream ? (
             <video
               ref={screenVideoRef}
-              className="stage-video"
+              className={`stage-video ${videoFit === 'cover' ? 'fit-cover' : ''}`}
               autoPlay
               playsInline
               muted
@@ -708,7 +814,7 @@ export default function StagePlayer({
               src={mediaState.videoUrl}
               controls={canControl}
               playsInline
-              className="stage-video"
+              className={`stage-video ${videoFit === 'cover' ? 'fit-cover' : ''}`}
               onPlay={(e) => {
                 if (!isApplyingRemoteRef.current && canControl) {
                   socket.emit('media:sync', {
@@ -768,6 +874,139 @@ export default function StagePlayer({
             </div>
           ))}
         </div>
+
+        {/* Fullscreen Tap-to-Show Interactive Controls Overlay */}
+        {isFullscreen && (
+          <>
+            <button
+              type="button"
+              className="fs-hud-toggle-pill"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (hudVisible) {
+                  clearTimeout(hudHideTimerRef.current);
+                  setHudVisible(false);
+                } else {
+                  showHudTemporarily();
+                }
+              }}
+            >
+              <SlidersHorizontal size={15} />
+              <span>{hudVisible ? 'Gizle' : 'Kontroller'}</span>
+            </button>
+
+            {hudVisible && (
+              <div
+                className="fs-hud-bar"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  showHudTemporarily();
+                }}
+              >
+                <div className="fs-hud-group">
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${micOn ? 'btn-primary' : 'btn-danger'}`}
+                    onClick={onToggleMic}
+                    title={micOn ? 'Mikrofonu Kapat' : 'Mikrofonu Aç'}
+                  >
+                    {micOn ? <Mic size={16} /> : <MicOff size={16} />}
+                    <span>{micOn ? 'Mik Açık' : 'Mik Kapalı'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${deafened ? 'btn-danger' : 'btn-secondary'}`}
+                    onClick={onToggleDeafen}
+                    title={deafened ? 'Kulaklık Sesini Aç' : 'Tüm Sesleri Kapat'}
+                  >
+                    {deafened ? <HeadphoneOff size={16} /> : <Headphones size={16} />}
+                    <span>{deafened ? 'Ses Kapalı' : 'Kulaklık'}</span>
+                  </button>
+                </div>
+
+                <div className="fs-hud-group">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-icon"
+                    style={{ width: 38, height: 38, minWidth: 38 }}
+                    onClick={() => onMasterVolumeChange?.(Math.max(0, Number((masterVolume - 0.15).toFixed(2))))}
+                    title="Sesi Kıs"
+                  >
+                    <Volume1 size={16} />
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={deafened ? 0 : masterVolume}
+                    onChange={(e) => onMasterVolumeChange?.(Number(e.target.value))}
+                    style={{ width: 96 }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-icon"
+                    style={{ width: 38, height: 38, minWidth: 38 }}
+                    onClick={() => onMasterVolumeChange?.(Math.min(2, Number((masterVolume + 0.15).toFixed(2))))}
+                    title="Sesi Aç"
+                  >
+                    <Volume2 size={16} />
+                  </button>
+                  <span style={{ fontSize: '0.78rem', color: '#e2e8f0', minWidth: 36, fontWeight: 700 }}>
+                    {deafened ? '0%' : `${Math.round(masterVolume * 100)}%`}
+                  </span>
+                </div>
+
+                <div className="fs-hud-group">
+                  <select
+                    className="input"
+                    style={{ width: 'auto', minHeight: 38, padding: '4px 10px', fontSize: '0.82rem', background: 'rgba(15,23,42,0.9)', color: '#fff' }}
+                    value={localScreenStream ? screenPreset : viewerQuality}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (localScreenStream) {
+                        onScreenPresetChange(val);
+                        onSharerQualityChange?.(val);
+                      } else if (remoteScreen) {
+                        onViewerQualityChange?.(val);
+                      } else {
+                        onScreenPresetChange(val);
+                      }
+                    }}
+                    title="Çözünürlük ve FPS"
+                  >
+                    {Object.entries(SCREEN_PRESETS).map(([key, cfg]) => (
+                      <option key={key} value={key}>
+                        {cfg.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setVideoFit((f) => (f === 'contain' ? 'cover' : 'contain'))}
+                    title="Ekran Boyutu (Sığdır / Tam Doldur)"
+                  >
+                    <Scaling size={15} />
+                    <span>{videoFit === 'contain' ? 'Sığdır' : 'Tam Doldur'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={toggleFullscreen}
+                    title="Tam Ekrandan Çık"
+                  >
+                    <Minimize2 size={15} />
+                    <span>Çık</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

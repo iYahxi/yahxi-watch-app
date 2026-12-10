@@ -42,6 +42,13 @@ export const SCREEN_PRESETS = {
     frameRate: 60,
     maxBitrate: 4_000_000,
   },
+  '480p30': {
+    label: '480p • 30 FPS (Veri Tasarrufu)',
+    width: 854,
+    height: 480,
+    frameRate: 30,
+    maxBitrate: 1_800_000,
+  },
 };
 
 export class WebRTCManager {
@@ -90,9 +97,11 @@ export class WebRTCManager {
 
     this._onSignal = this._handleSignal.bind(this);
     this._onStreamMeta = this._handleStreamMeta.bind(this);
+    this._onQualityRequest = this._handleQualityRequest.bind(this);
     this._onUserGestureUnlock = this._unlockAudioPlayback.bind(this);
     this.socket.on('webrtc:signal', this._onSignal);
     this.socket.on('webrtc:stream-meta', this._onStreamMeta);
+    this.socket.on('webrtc:quality-request', this._onQualityRequest);
 
     if (typeof window !== 'undefined') {
       window.addEventListener('pointerdown', this._onUserGestureUnlock, { passive: true });
@@ -614,6 +623,67 @@ export class WebRTCManager {
     }
   }
 
+  async updateLocalScreenQuality(preset) {
+    this.screenPreset = preset;
+    if (!this.localScreenStream) return;
+    const cfg = SCREEN_PRESETS[preset] || SCREEN_PRESETS.unlimited;
+    const [videoTrack] = this.localScreenStream.getVideoTracks();
+    if (videoTrack) {
+      try {
+        await videoTrack.applyConstraints({
+          width: { ideal: cfg.width },
+          height: { ideal: cfg.height },
+          frameRate: { ideal: cfg.frameRate },
+        });
+      } catch {}
+    }
+
+    for (const peer of this.peers.values()) {
+      await this._applySenderPreset(peer, preset);
+    }
+  }
+
+  requestRemoteQuality(sharerUserId, preset) {
+    if (!sharerUserId) return;
+    this.socket.emit('webrtc:quality-request', {
+      toUserId: Number(sharerUserId),
+      preset: preset || 'unlimited',
+    });
+  }
+
+  async _handleQualityRequest({ fromUserId, preset }) {
+    if (!this.localScreenStream) return;
+    const peer = this.peers.get(Number(fromUserId));
+    if (!peer) return;
+    await this._applySenderPreset(peer, preset);
+  }
+
+  async _applySenderPreset(peerState, preset) {
+    const cfg = SCREEN_PRESETS[preset] || SCREEN_PRESETS.unlimited;
+    const videoTrack = this.localScreenStream?.getVideoTracks()?.[0];
+    const nativeHeight = videoTrack?.getSettings?.()?.height || 1080;
+
+    for (const sender of peerState.screenSenders) {
+      if (sender.track?.kind !== 'video') continue;
+      try {
+        const params = sender.getParameters();
+        params.degradationPreference = 'maintain-framerate';
+        if (!params.encodings || params.encodings.length === 0) {
+          params.encodings = [{}];
+        }
+        params.encodings[0].maxBitrate = cfg.maxBitrate;
+        if (preset === 'unlimited') {
+          params.encodings[0].scaleResolutionDownBy = 1;
+          delete params.encodings[0].maxFramerate;
+        } else {
+          params.encodings[0].scaleResolutionDownBy = Math.max(1, nativeHeight / cfg.height);
+          params.encodings[0].maxFramerate = cfg.frameRate;
+        }
+        await sender.setParameters(params);
+      } catch {}
+    }
+  }
+
   stopScreenShare() {
     if (!this.localScreenStream) return;
     for (const peer of this.peers.values()) {
@@ -771,6 +841,7 @@ export class WebRTCManager {
     clearTimeout(this.duckReleaseTimer);
     this.socket.off('webrtc:signal', this._onSignal);
     this.socket.off('webrtc:stream-meta', this._onStreamMeta);
+    this.socket.off('webrtc:quality-request', this._onQualityRequest);
     if (typeof window !== 'undefined') {
       window.removeEventListener('pointerdown', this._onUserGestureUnlock);
       window.removeEventListener('touchstart', this._onUserGestureUnlock);

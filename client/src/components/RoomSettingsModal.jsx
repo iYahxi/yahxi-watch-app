@@ -3,6 +3,7 @@ import { X, RefreshCw, Save, ShieldCheck } from 'lucide-react';
 
 export default function RoomSettingsModal({ room, bannedUsers, socket, onClose }) {
   const [title, setTitle] = useState(room.title);
+  const [description, setDescription] = useState(room.description || '');
   const [isPublic, setIsPublic] = useState(room.isPublic);
   const [maxUsers, setMaxUsers] = useState(room.maxUsers);
   const [allowGuestControls, setAllowGuestControls] = useState(room.allowGuestControls);
@@ -11,6 +12,7 @@ export default function RoomSettingsModal({ room, bannedUsers, socket, onClose }
     e.preventDefault();
     socket.emit('mod:update-room', {
       title: title.trim() || room.title,
+      description: description.trim().slice(0, 240),
       isPublic,
       maxUsers: Number(maxUsers),
       allowGuestControls,
@@ -36,6 +38,21 @@ export default function RoomSettingsModal({ room, bannedUsers, socket, onClose }
               Oda Adı
             </label>
             <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required />
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: 6 }}>
+              Oda Açıklaması
+            </label>
+            <textarea
+              className="input"
+              rows={2}
+              maxLength={240}
+              placeholder="Örn: Bu akşam Matrix izliyoruz..."
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              style={{ resize: 'vertical', minHeight: 72 }}
+            />
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>

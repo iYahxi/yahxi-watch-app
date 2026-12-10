@@ -184,6 +184,7 @@ export default function App() {
           friendBadgeCount={friendBadgeCount}
           onBadgeCount={setFriendBadgeCount}
           onOpenProfile={() => setProfileOpen(true)}
+          onLogout={handleLogout}
           onJoinRoom={joinRoomByCode}
         />
       )}

@@ -65,6 +65,7 @@ function formatRoomSummary(row, runtime) {
     id: roomId,
     code: row.code,
     title: row.title,
+    description: row.description || '',
     hostId: Number(row.host_id),
     host,
     isPublic: Boolean(row.is_public),
@@ -103,6 +104,7 @@ router.get('/public', authMiddleware, async (req, res) => {
 router.post('/', authMiddleware, async (req, res) => {
   try {
     const title = String(req.body?.title || '').trim() || `${req.user.displayName} Odası`;
+    const description = String(req.body?.description || '').trim().slice(0, 240);
     const isPublic = req.body?.isPublic === false ? 0 : 1;
     let maxUsers = Number(req.body?.maxUsers ?? 2);
     if (!Number.isFinite(maxUsers) || maxUsers < 2) maxUsers = 2;
@@ -139,11 +141,12 @@ router.post('/', authMiddleware, async (req, res) => {
     });
 
     const roomId = await dbInsert(
-      `INSERT INTO rooms (code, title, host_id, is_public, max_users, passcode_hash, passcode_salt, allow_guest_controls, active_mode, media_state_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO rooms (code, title, description, host_id, is_public, max_users, passcode_hash, passcode_salt, allow_guest_controls, active_mode, media_state_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         code,
         title,
+        description,
         req.user.id,
         isPublic,
         maxUsers,

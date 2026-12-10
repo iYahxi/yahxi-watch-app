@@ -129,6 +129,7 @@ function setupSocket(io) {
       id: Number(roomRow.id),
       code: roomRow.code,
       title: roomRow.title,
+      description: roomRow.description || '',
       hostId: Number(roomRow.host_id),
       isPublic: Boolean(roomRow.is_public),
       maxUsers: Number(roomRow.max_users),
@@ -146,10 +147,12 @@ function setupSocket(io) {
     ]);
   }
 
-  async function insertAndEmitSystemMessage(roomId, content) {
+  async function insertAndEmitSystemMessage(roomId, content, meta = {}) {
+    const mediaMime = meta.mediaMime || null;
+    const mediaName = meta.mediaName || null;
     const id = await dbInsert(
-      "INSERT INTO messages (room_id, user_id, type, content) VALUES (?, NULL, 'system', ?)",
-      [roomId, content]
+      "INSERT INTO messages (room_id, user_id, type, content, media_name, media_mime) VALUES (?, NULL, 'system', ?, ?, ?)",
+      [roomId, content, mediaName, mediaMime]
     );
     const msg = {
       id,
@@ -161,8 +164,8 @@ function setupSocket(io) {
       type: 'system',
       content,
       mediaUrl: null,
-      mediaName: null,
-      mediaMime: null,
+      mediaName,
+      mediaMime,
       createdAt: new Date().toISOString(),
     };
     io.to(`room:${roomId}`).emit('chat:message', msg);
@@ -204,10 +207,21 @@ function setupSocket(io) {
       });
     }
 
+    const leaveMeta = {
+      mediaMime: 'system/leave',
+      mediaName: JSON.stringify({
+        displayName: socket.user.displayName,
+        username: socket.user.username,
+      }),
+    };
     if (reasonText) {
-      await insertAndEmitSystemMessage(roomId, reasonText);
+      await insertAndEmitSystemMessage(roomId, reasonText, leaveMeta);
     } else {
-      await insertAndEmitSystemMessage(roomId, `${socket.user.displayName} odadan ayrıldı.`);
+      await insertAndEmitSystemMessage(
+        roomId,
+        `${socket.user.displayName} Odadan Ayrıldı!`,
+        leaveMeta
+      );
     }
 
     if (state.participants.size === 0) {
@@ -362,7 +376,17 @@ function setupSocket(io) {
           participants: participantsList,
           hostId: Number(roomRow.host_id),
         });
-        await insertAndEmitSystemMessage(roomId, `${freshUser.displayName} odaya katıldı.`);
+        await insertAndEmitSystemMessage(
+          roomId,
+          `${freshUser.displayName} Odaya Katıldı! Selam Ver!`,
+          {
+            mediaMime: 'system/join',
+            mediaName: JSON.stringify({
+              displayName: freshUser.displayName,
+              username: freshUser.username,
+            }),
+          }
+        );
         await notifyFriendsPresence(userId);
       } catch (err) {
         ack?.({ ok: false, error: err.message || 'Odaya katılınamadı.' });
@@ -435,6 +459,18 @@ function setupSocket(io) {
           kind,
         });
       }
+    });
+
+    socket.on('webrtc:quality-request', ({ toUserId, preset }) => {
+      const roomId = socketToRoom.get(socket.id);
+      if (!roomId) return;
+      const state = roomState.get(roomId);
+      const target = state?.participants.get(Number(toUserId));
+      if (!target) return;
+      io.to(target.socketId).emit('webrtc:quality-request', {
+        fromUserId: userId,
+        preset: String(preset || 'unlimited'),
+      });
     });
 
     async function canUserControlMedia(roomId) {
@@ -776,6 +812,10 @@ function setupSocket(io) {
         typeof patch.title === 'string' && patch.title.trim()
           ? patch.title.trim().slice(0, 60)
           : ctx.roomRow.title;
+      const description =
+        typeof patch.description === 'string'
+          ? patch.description.trim().slice(0, 240)
+          : ctx.roomRow.description || '';
       const isPublic = typeof patch.isPublic === 'boolean' ? (patch.isPublic ? 1 : 0) : ctx.roomRow.is_public;
       let maxUsers =
         typeof patch.maxUsers !== 'undefined' ? Number(patch.maxUsers) : Number(ctx.roomRow.max_users);
@@ -789,8 +829,8 @@ function setupSocket(io) {
           : ctx.roomRow.allow_guest_controls;
 
       await dbRun(
-        'UPDATE rooms SET title = ?, is_public = ?, max_users = ?, allow_guest_controls = ? WHERE id = ?',
-        [title, isPublic, maxUsers, allowGuestControls, ctx.roomId]
+        'UPDATE rooms SET title = ?, description = ?, is_public = ?, max_users = ?, allow_guest_controls = ? WHERE id = ?',
+        [title, description, isPublic, maxUsers, allowGuestControls, ctx.roomId]
       );
 
       const updatedRow = await dbGet('SELECT * FROM rooms WHERE id = ?', [ctx.roomId]);

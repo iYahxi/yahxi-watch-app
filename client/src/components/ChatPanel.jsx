@@ -94,6 +94,21 @@ export default function ChatPanel({ roomId, socket, messages, chatMuted, typingU
     if (file) uploadAndSendFile(file);
   }
 
+  function parseSystemInfo(m) {
+    let info = null;
+    if (m.mediaName) {
+      try {
+        info = JSON.parse(m.mediaName);
+      } catch {}
+    }
+    const isJoin =
+      m.mediaMime === 'system/join' || /odaya katıldı/i.test(m.content || '');
+    const isLeave =
+      m.mediaMime === 'system/leave' ||
+      /odadan ayrıldı|odadan çıkarıldı|odadan yasaklandı/i.test(m.content || '');
+    return { info, isJoin, isLeave };
+  }
+
   return (
     <div
       className="chat-panel"
@@ -103,14 +118,78 @@ export default function ChatPanel({ roomId, socket, messages, chatMuted, typingU
       <div className="chat-messages" ref={listRef}>
         {messages.map((m) => {
           if (m.type === 'system') {
+            const { info, isJoin, isLeave } = parseSystemInfo(m);
+            if (isJoin) {
+              const name = info?.displayName || m.content.split(' ')[0];
+              const uname = info?.username ? `@${info.username}` : '';
+              return (
+                <div key={m.id} className="chat-system-banner join">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 800, lineHeight: 1.25 }}>
+                      {name}{' '}
+                      {uname && (
+                        <span style={{ fontSize: '0.82rem', fontWeight: 600, opacity: 0.85 }}>
+                          ({uname})
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '0.9rem', fontWeight: 700, marginTop: 2 }}>
+                      Odaya Katıldı! Selam Ver 👋
+                    </div>
+                  </div>
+                  {!chatMuted && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{
+                        background: 'rgba(34, 197, 94, 0.25)',
+                        color: 'inherit',
+                        border: '1px solid currentColor',
+                      }}
+                      onClick={() =>
+                        socket.emit('chat:send', {
+                          type: 'text',
+                          content: `Selam ${name}! 👋`,
+                        })
+                      }
+                    >
+                      👋 Selam Ver
+                    </button>
+                  )}
+                </div>
+              );
+            }
+
+            if (isLeave) {
+              const name = info?.displayName || m.content.split(' ')[0];
+              const uname = info?.username ? `@${info.username}` : '';
+              return (
+                <div key={m.id} className="chat-system-banner leave">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 800, lineHeight: 1.25 }}>
+                      {name}{' '}
+                      {uname && (
+                        <span style={{ fontSize: '0.82rem', fontWeight: 600, opacity: 0.85 }}>
+                          ({uname})
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '0.9rem', fontWeight: 700, marginTop: 2 }}>
+                      {m.content || 'Odadan Ayrıldı!'}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
             return (
               <div
                 key={m.id}
                 style={{
                   textAlign: 'center',
-                  fontSize: '0.76rem',
+                  fontSize: '0.84rem',
                   color: 'var(--text-muted)',
-                  padding: '2px 8px',
+                  padding: '4px 10px',
                 }}
               >
                 {m.content}
@@ -122,17 +201,17 @@ export default function ChatPanel({ roomId, socket, messages, chatMuted, typingU
             <div key={m.id} className="chat-bubble">
               <img src={resolveMediaUrl(m.avatarUrl)} alt={m.displayName} className="chat-avatar" />
               <div className="chat-content">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 3 }}>
-                  <span style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--accent)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                  <span style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--accent)' }}>
                     {m.displayName}
                   </span>
-                  <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                  <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
                     {new Date(m.createdAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
                   </span>
                 </div>
 
                 {m.content && (
-                  <div style={{ fontSize: '0.88rem', lineHeight: 1.4, wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>
+                  <div style={{ fontSize: '1rem', lineHeight: 1.48, wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>
                     {m.content}
                   </div>
                 )}

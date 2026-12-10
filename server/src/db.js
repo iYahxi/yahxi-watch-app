@@ -53,6 +53,7 @@ async function initDb() {
         id SERIAL PRIMARY KEY,
         code TEXT NOT NULL UNIQUE,
         title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
         host_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         is_public INTEGER NOT NULL DEFAULT 1,
         max_users INTEGER NOT NULL DEFAULT 2,
@@ -85,6 +86,7 @@ async function initDb() {
       );
       CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room_id, id DESC);
     `);
+    await pgPool.query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';`);
   } else {
     const { DatabaseSync } = require('node:sqlite');
     const DB_PATH = path.join(DATA_DIR, 'yahxi.db');
@@ -117,6 +119,7 @@ async function initDb() {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         code TEXT NOT NULL UNIQUE COLLATE NOCASE,
         title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
         host_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         is_public INTEGER NOT NULL DEFAULT 1,
         max_users INTEGER NOT NULL DEFAULT 2,
@@ -150,6 +153,10 @@ async function initDb() {
       CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room_id, id DESC);
       CREATE INDEX IF NOT EXISTS idx_friendships_users ON friendships(requester_id, addressee_id);
     `);
+    const cols = sqliteDb.prepare('PRAGMA table_info(rooms)').all();
+    if (!cols.some((c) => c.name === 'description')) {
+      sqliteDb.exec("ALTER TABLE rooms ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+    }
   }
 
   initialized = true;
