@@ -496,7 +496,7 @@ export default function StagePlayer({
           <form onSubmit={handlePlayYouTube} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <input
               className="input"
-              style={{ flex: 1, minWidth: 200, minHeight: 44 }}
+              style={{ flex: 1, minWidth: 140, minHeight: 44 }}
               placeholder={canControl ? 'YouTube linki veya video ID yapıştır...' : 'Yönetici kontrolü bekleniyor...'}
               value={ytInput}
               onChange={(e) => setYtInput(e.target.value)}
@@ -569,10 +569,10 @@ export default function StagePlayer({
 
       {mediaState.mode === 'video' && (
         <div className="glass-panel" style={{ borderRadius: 18, padding: '10px 14px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          <form onSubmit={handlePlayDirectUrl} style={{ display: 'flex', gap: 8, flex: 1, minWidth: 220 }}>
+          <form onSubmit={handlePlayDirectUrl} style={{ display: 'flex', gap: 8, flex: 1, minWidth: 0 }}>
             <input
               className="input"
-              style={{ flex: 1, minHeight: 44 }}
+              style={{ flex: 1, minWidth: 140, minHeight: 44 }}
               placeholder="Doğrudan MP4/WebM linki yapıştır..."
               value={videoUrlInput}
               onChange={(e) => setVideoUrlInput(e.target.value)}
