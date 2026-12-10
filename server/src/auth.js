@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const jwt = require('jsonwebtoken');
-const { db, DATA_DIR, sanitizeUser } = require('./db');
+const { DATA_DIR, dbGet, sanitizeUser } = require('./db');
 
 const SECRET_FILE = path.join(DATA_DIR, '.jwt-secret');
 
@@ -48,14 +48,15 @@ function verifyToken(token) {
   return jwt.verify(token, JWT_SECRET);
 }
 
-function getUserById(id) {
-  const row = db
-    .prepare('SELECT id, username, display_name, avatar_url, theme, created_at FROM users WHERE id = ?')
-    .get(Number(id));
+async function getUserById(id) {
+  const row = await dbGet(
+    'SELECT id, username, display_name, avatar_url, theme, created_at FROM users WHERE id = ?',
+    [Number(id)]
+  );
   return sanitizeUser(row);
 }
 
-function authMiddleware(req, res, next) {
+async function authMiddleware(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : null;
   if (!token) {
@@ -63,7 +64,7 @@ function authMiddleware(req, res, next) {
   }
   try {
     const payload = verifyToken(token);
-    const user = getUserById(payload.sub);
+    const user = await getUserById(payload.sub);
     if (!user) {
       return res.status(401).json({ error: 'Kullanıcı bulunamadı.' });
     }

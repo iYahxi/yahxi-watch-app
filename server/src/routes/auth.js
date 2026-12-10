@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
-const { db, sanitizeUser } = require('../db');
+const { isPostgres, dbGet, dbRun, dbInsert, sanitizeUser } = require('../db');
 const { hashSecret, verifySecret, signToken, getUserById, authMiddleware } = require('../auth');
 
 const router = express.Router();
@@ -35,7 +35,7 @@ const avatarUpload = multer({
 
 const ALLOWED_THEMES = new Set(['dark', 'light', 'pink']);
 
-router.post('/register', (req, res) => {
+router.post('/register', async (req, res) => {
   try {
     const rawUsername = String(req.body?.username || '').trim();
     const password = String(req.body?.password || '');
@@ -53,20 +53,19 @@ router.post('/register', (req, res) => {
       return res.status(400).json({ error: 'Görünen ad en fazla 40 karakter olabilir.' });
     }
 
-    const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(rawUsername);
+    const existing = await dbGet('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [rawUsername]);
     if (existing) {
       return res.status(409).json({ error: 'Bu kullanıcı adı zaten alınmış.' });
     }
 
     const { hash, salt } = hashSecret(password);
-    const result = db
-      .prepare(
-        `INSERT INTO users (username, display_name, password_hash, password_salt, avatar_url, theme)
-         VALUES (?, ?, ?, ?, '/assets/default-avatar.jpg', 'dark')`
-      )
-      .run(rawUsername, displayName, hash, salt);
+    const newId = await dbInsert(
+      `INSERT INTO users (username, display_name, password_hash, password_salt, avatar_url, theme)
+       VALUES (?, ?, ?, ?, '/assets/default-avatar.jpg', 'dark')`,
+      [rawUsername, displayName, hash, salt]
+    );
 
-    const user = getUserById(Number(result.lastInsertRowid));
+    const user = await getUserById(newId);
     const token = signToken(user);
     return res.status(201).json({ token, user });
   } catch (err) {
@@ -74,7 +73,7 @@ router.post('/register', (req, res) => {
   }
 });
 
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   try {
     const username = String(req.body?.username || '').trim();
     const password = String(req.body?.password || '');
@@ -83,11 +82,10 @@ router.post('/login', (req, res) => {
       return res.status(400).json({ error: 'Kullanıcı adı ve şifre gereklidir.' });
     }
 
-    const row = db
-      .prepare(
-        'SELECT id, username, display_name, password_hash, password_salt, avatar_url, theme, created_at FROM users WHERE username = ?'
-      )
-      .get(username);
+    const row = await dbGet(
+      'SELECT id, username, display_name, password_hash, password_salt, avatar_url, theme, created_at FROM users WHERE LOWER(username) = LOWER(?)',
+      [username]
+    );
 
     if (!row || !verifySecret(password, row.password_hash, row.password_salt)) {
       return res.status(401).json({ error: 'Kullanıcı adı veya şifre hatalı.' });
@@ -105,7 +103,7 @@ router.get('/me', authMiddleware, (req, res) => {
   return res.json({ user: req.user });
 });
 
-router.patch('/profile', authMiddleware, (req, res) => {
+router.patch('/profile', authMiddleware, async (req, res) => {
   try {
     const updates = [];
     const params = [];
@@ -134,10 +132,10 @@ router.patch('/profile', authMiddleware, (req, res) => {
 
     if (updates.length > 0) {
       params.push(req.user.id);
-      db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+      await dbRun(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, params);
     }
 
-    const updated = getUserById(req.user.id);
+    const updated = await getUserById(req.user.id);
     req.app.locals.runtime?.syncUserProfile?.(updated);
     return res.json({ user: updated });
   } catch (err) {
@@ -145,40 +143,57 @@ router.patch('/profile', authMiddleware, (req, res) => {
   }
 });
 
-router.post('/avatar', authMiddleware, avatarUpload.single('avatar'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'Görsel dosyası seçilmedi.' });
+router.post('/avatar', authMiddleware, avatarUpload.single('avatar'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'Görsel dosyası seçilmedi.' });
+    }
+
+    let avatarUrl = `/uploads/avatars/${req.file.filename}`;
+    if (isPostgres && req.file.size <= 2 * 1024 * 1024) {
+      const buf = fs.readFileSync(req.file.path);
+      avatarUrl = `data:${req.file.mimetype || 'image/jpeg'};base64,${buf.toString('base64')}`;
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {}
+    }
+
+    await dbRun('UPDATE users SET avatar_url = ? WHERE id = ?', [avatarUrl, req.user.id]);
+    const updated = await getUserById(req.user.id);
+    req.app.locals.runtime?.syncUserProfile?.(updated);
+    return res.json({ user: updated });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Avatar yüklenemedi.' });
   }
-  const avatarUrl = `/uploads/avatars/${req.file.filename}`;
-  db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(avatarUrl, req.user.id);
-  const updated = getUserById(req.user.id);
-  req.app.locals.runtime?.syncUserProfile?.(updated);
-  return res.json({ user: updated });
 });
 
-router.post('/password', authMiddleware, (req, res) => {
-  const currentPassword = String(req.body?.currentPassword || '');
-  const newPassword = String(req.body?.newPassword || '');
+router.post('/password', authMiddleware, async (req, res) => {
+  try {
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
 
-  if (newPassword.length < 4 || newPassword.length > 128) {
-    return res.status(400).json({ error: 'Yeni şifre en az 4 karakter olmalıdır.' });
+    if (newPassword.length < 4 || newPassword.length > 128) {
+      return res.status(400).json({ error: 'Yeni şifre en az 4 karakter olmalıdır.' });
+    }
+
+    const row = await dbGet('SELECT password_hash, password_salt FROM users WHERE id = ?', [
+      req.user.id,
+    ]);
+
+    if (!row || !verifySecret(currentPassword, row.password_hash, row.password_salt)) {
+      return res.status(400).json({ error: 'Mevcut şifre yanlış.' });
+    }
+
+    const { hash, salt } = hashSecret(newPassword);
+    await dbRun('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?', [
+      hash,
+      salt,
+      req.user.id,
+    ]);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Şifre değiştirilemedi.' });
   }
-
-  const row = db
-    .prepare('SELECT password_hash, password_salt FROM users WHERE id = ?')
-    .get(req.user.id);
-
-  if (!row || !verifySecret(currentPassword, row.password_hash, row.password_salt)) {
-    return res.status(400).json({ error: 'Mevcut şifre yanlış.' });
-  }
-
-  const { hash, salt } = hashSecret(newPassword);
-  db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(
-    hash,
-    salt,
-    req.user.id
-  );
-  return res.json({ ok: true });
 });
 
 module.exports = router;

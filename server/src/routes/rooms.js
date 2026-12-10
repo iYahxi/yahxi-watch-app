@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
-const { db, createUniqueRoomCode, sanitizeUser } = require('../db');
+const { dbGet, dbAll, dbInsert, createUniqueRoomCode, sanitizeUser } = require('../db');
 const { hashSecret, authMiddleware } = require('../auth');
 
 const router = express.Router();
@@ -77,10 +77,10 @@ function formatRoomSummary(row, runtime) {
   };
 }
 
-router.get('/public', authMiddleware, (req, res) => {
-  const runtime = req.app.locals.runtime;
-  const rows = db
-    .prepare(
+router.get('/public', authMiddleware, async (req, res) => {
+  try {
+    const runtime = req.app.locals.runtime;
+    const rows = await dbAll(
       `SELECT r.*, u.id AS host_user_id, u.username AS host_username, u.display_name AS host_display_name,
               u.avatar_url AS host_avatar_url, u.theme AS host_theme, u.created_at AS host_created_at
        FROM rooms r
@@ -88,17 +88,19 @@ router.get('/public', authMiddleware, (req, res) => {
        WHERE r.is_public = 1
        ORDER BY r.id DESC
        LIMIT 40`
-    )
-    .all();
+    );
 
-  const rooms = rows
-    .map((r) => formatRoomSummary(r, runtime))
-    .sort((a, b) => b.onlineCount - a.onlineCount || b.id - a.id);
+    const rooms = rows
+      .map((r) => formatRoomSummary(r, runtime))
+      .sort((a, b) => b.onlineCount - a.onlineCount || b.id - a.id);
 
-  return res.json({ rooms });
+    return res.json({ rooms });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Odalar yüklenemedi.' });
+  }
 });
 
-router.post('/', authMiddleware, (req, res) => {
+router.post('/', authMiddleware, async (req, res) => {
   try {
     const title = String(req.body?.title || '').trim() || `${req.user.displayName} Odası`;
     const isPublic = req.body?.isPublic === false ? 0 : 1;
@@ -116,7 +118,7 @@ router.post('/', authMiddleware, (req, res) => {
       return res.status(400).json({ error: 'Oda adı en fazla 60 karakter olabilir.' });
     }
 
-    const code = createUniqueRoomCode();
+    const code = await createUniqueRoomCode();
     let passcodeHash = null;
     let passcodeSalt = null;
     if (passcode) {
@@ -136,12 +138,10 @@ router.post('/', authMiddleware, (req, res) => {
       updatedAt: Date.now(),
     });
 
-    const result = db
-      .prepare(
-        `INSERT INTO rooms (code, title, host_id, is_public, max_users, passcode_hash, passcode_salt, allow_guest_controls, active_mode, media_state_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
+    const roomId = await dbInsert(
+      `INSERT INTO rooms (code, title, host_id, is_public, max_users, passcode_hash, passcode_salt, allow_guest_controls, active_mode, media_state_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
         code,
         title,
         req.user.id,
@@ -151,19 +151,18 @@ router.post('/', authMiddleware, (req, res) => {
         passcodeSalt,
         allowGuestControls,
         initialMode,
-        initialMedia
-      );
+        initialMedia,
+      ]
+    );
 
-    const roomId = Number(result.lastInsertRowid);
-    const createdRow = db
-      .prepare(
-        `SELECT r.*, u.id AS host_user_id, u.username AS host_username, u.display_name AS host_display_name,
-                u.avatar_url AS host_avatar_url, u.theme AS host_theme, u.created_at AS host_created_at
-         FROM rooms r
-         JOIN users u ON u.id = r.host_id
-         WHERE r.id = ?`
-      )
-      .get(roomId);
+    const createdRow = await dbGet(
+      `SELECT r.*, u.id AS host_user_id, u.username AS host_username, u.display_name AS host_display_name,
+              u.avatar_url AS host_avatar_url, u.theme AS host_theme, u.created_at AS host_created_at
+       FROM rooms r
+       JOIN users u ON u.id = r.host_id
+       WHERE r.id = ?`,
+      [roomId]
+    );
 
     const room = formatRoomSummary(createdRow, req.app.locals.runtime);
     const origin = `${req.protocol}://${req.get('host')}`;
@@ -176,67 +175,75 @@ router.post('/', authMiddleware, (req, res) => {
   }
 });
 
-router.get('/code/:code', authMiddleware, (req, res) => {
-  const code = extractRoomCode(req.params.code);
-  if (!code) {
-    return res.status(400).json({ error: 'Geçersiz oda kodu.' });
-  }
+router.get('/code/:code', authMiddleware, async (req, res) => {
+  try {
+    const code = extractRoomCode(req.params.code);
+    if (!code) {
+      return res.status(400).json({ error: 'Geçersiz oda kodu.' });
+    }
 
-  const row = db
-    .prepare(
+    const row = await dbGet(
       `SELECT r.*, u.id AS host_user_id, u.username AS host_username, u.display_name AS host_display_name,
               u.avatar_url AS host_avatar_url, u.theme AS host_theme, u.created_at AS host_created_at
        FROM rooms r
        JOIN users u ON u.id = r.host_id
-       WHERE r.code = ?`
-    )
-    .get(code);
+       WHERE LOWER(r.code) = LOWER(?)`,
+      [code]
+    );
 
-  if (!row) {
-    return res.status(404).json({ error: 'Bu koda sahip bir oda bulunamadı.' });
+    if (!row) {
+      return res.status(404).json({ error: 'Bu koda sahip bir oda bulunamadı.' });
+    }
+
+    const banned = await dbGet('SELECT 1 AS ok FROM room_bans WHERE room_id = ? AND user_id = ?', [
+      Number(row.id),
+      req.user.id,
+    ]);
+
+    const summary = formatRoomSummary(row, req.app.locals.runtime);
+    return res.json({
+      room: summary,
+      isBanned: Boolean(banned),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Oda sorgulanamadı.' });
   }
-
-  const banned = db
-    .prepare('SELECT 1 FROM room_bans WHERE room_id = ? AND user_id = ?')
-    .get(Number(row.id), req.user.id);
-
-  const summary = formatRoomSummary(row, req.app.locals.runtime);
-  return res.json({
-    room: summary,
-    isBanned: Boolean(banned),
-  });
 });
 
-router.get('/:roomId/messages', authMiddleware, (req, res) => {
-  const roomId = Number(req.params.roomId);
-  const rows = db
-    .prepare(
-      `SELECT m.*, u.username, u.display_name, u.avatar_url
-       FROM messages m
-       LEFT JOIN users u ON u.id = m.user_id
-       WHERE m.room_id = ?
-       ORDER BY m.id DESC
-       LIMIT 100`
-    )
-    .all(roomId)
-    .reverse();
+router.get('/:roomId/messages', authMiddleware, async (req, res) => {
+  try {
+    const roomId = Number(req.params.roomId);
+    const rows = (
+      await dbAll(
+        `SELECT m.*, u.username, u.display_name, u.avatar_url
+         FROM messages m
+         LEFT JOIN users u ON u.id = m.user_id
+         WHERE m.room_id = ?
+         ORDER BY m.id DESC
+         LIMIT 100`,
+        [roomId]
+      )
+    ).reverse();
 
-  const messages = rows.map((m) => ({
-    id: Number(m.id),
-    roomId: Number(m.room_id),
-    userId: m.user_id ? Number(m.user_id) : null,
-    username: m.username || 'Sistem',
-    displayName: m.display_name || 'Sistem',
-    avatarUrl: m.avatar_url || '/assets/default-avatar.jpg',
-    type: m.type,
-    content: m.content,
-    mediaUrl: m.media_url,
-    mediaName: m.media_name,
-    mediaMime: m.media_mime,
-    createdAt: m.created_at,
-  }));
+    const messages = rows.map((m) => ({
+      id: Number(m.id),
+      roomId: Number(m.room_id),
+      userId: m.user_id ? Number(m.user_id) : null,
+      username: m.username || 'Sistem',
+      displayName: m.display_name || 'Sistem',
+      avatarUrl: m.avatar_url || '/assets/default-avatar.jpg',
+      type: m.type,
+      content: m.content,
+      mediaUrl: m.media_url,
+      mediaName: m.media_name,
+      mediaMime: m.media_mime,
+      createdAt: m.created_at,
+    }));
 
-  return res.json({ messages });
+    return res.json({ messages });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Mesajlar yüklenemedi.' });
+  }
 });
 
 router.post('/:roomId/upload', authMiddleware, chatUpload.single('file'), (req, res) => {

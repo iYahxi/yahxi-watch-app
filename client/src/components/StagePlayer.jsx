@@ -581,8 +581,8 @@ export default function StagePlayer({
         {/* YouTube Player */}
         {mediaState.mode === 'youtube' && (
           mediaState.videoId ? (
-            <div style={{ width: '100%', height: '100%' }}>
-              <div ref={ytContainerRef} style={{ width: '100%', height: '100%' }} />
+            <div style={{ position: 'relative', width: '100%', height: '100%', flex: 1 }}>
+              <div ref={ytContainerRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
             </div>
           ) : (
             <div className="stage-empty">

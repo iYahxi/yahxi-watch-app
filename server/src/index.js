@@ -19,12 +19,14 @@ function getLanAddresses() {
   return addresses;
 }
 
-function startServer(options = {}) {
+async function startServer(options = {}) {
   if (options.dataDir) process.env.YAHXI_DATA_DIR = options.dataDir;
   if (options.uploadsDir) process.env.YAHXI_UPLOADS_DIR = options.uploadsDir;
   if (options.clientDistDir) process.env.YAHXI_CLIENT_DIST = options.clientDistDir;
 
-  require('./db');
+  const { initDb, isPostgres } = require('./db');
+  await initDb();
+
   const authRoutes = require('./routes/auth');
   const friendsRoutes = require('./routes/friends');
   const roomsRoutes = require('./routes/rooms');
@@ -58,7 +60,13 @@ function startServer(options = {}) {
 
   app.get('/api/health', (_req, res) => {
     const lanUrls = getLanAddresses().map((ip) => `http://${ip}:${PORT}`);
-    res.json({ ok: true, name: 'Yahxi Watch Server', port: PORT, lanUrls });
+    res.json({
+      ok: true,
+      name: 'Yahxi Watch Server',
+      port: PORT,
+      storage: isPostgres ? 'postgres' : 'sqlite',
+      lanUrls,
+    });
   });
 
   app.get('/api/ice-servers', (_req, res) => {
@@ -109,7 +117,7 @@ function startServer(options = {}) {
     server.listen(PORT, '0.0.0.0', () => {
       server.removeListener('error', onError);
       const lanUrls = getLanAddresses().map((ip) => `http://${ip}:${PORT}`);
-      console.log(`\n🍿 Yahxi Watch Server çalışıyor!`);
+      console.log(`\n🍿 Yahxi Watch Server çalışıyor! (${isPostgres ? 'PostgreSQL' : 'SQLite'})`);
       console.log(`   Yerel (PC):    http://localhost:${PORT}`);
       for (const url of lanUrls) {
         console.log(`   Ağ (Mobil):    ${url}`);

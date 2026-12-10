@@ -1,4 +1,4 @@
-const { db, createUniqueRoomCode, sanitizeUser } = require('./db');
+const { dbGet, dbAll, dbRun, dbInsert, createUniqueRoomCode } = require('./db');
 const { verifyToken, verifySecret, getUserById } = require('./auth');
 
 function parseMediaState(row) {
@@ -44,34 +44,33 @@ function setupSocket(io) {
     }
   }
 
-  function getFriendIds(userId) {
-    const rows = db
-      .prepare(
-        `SELECT CASE WHEN requester_id = ? THEN addressee_id ELSE requester_id END AS friend_id
-         FROM friendships
-         WHERE status = 'accepted' AND (requester_id = ? OR addressee_id = ?)`
-      )
-      .all(userId, userId, userId);
+  async function getFriendIds(userId) {
+    const rows = await dbAll(
+      `SELECT CASE WHEN requester_id = ? THEN addressee_id ELSE requester_id END AS friend_id
+       FROM friendships
+       WHERE status = 'accepted' AND (requester_id = ? OR addressee_id = ?)`,
+      [userId, userId, userId]
+    );
     return rows.map((r) => Number(r.friend_id));
   }
 
-  function notifyFriendsPresence(userId) {
-    const friends = getFriendIds(userId);
-    for (const fid of friends) {
-      emitToUser(fid, 'friend:updated', {});
-    }
+  async function notifyFriendsPresence(userId) {
+    try {
+      const friends = await getFriendIds(userId);
+      for (const fid of friends) {
+        emitToUser(fid, 'friend:updated', {});
+      }
+    } catch {}
   }
 
-  function getUserPresence(targetUserId, viewerUserId = null) {
+  async function getUserPresence(targetUserId, viewerUserId = null) {
     const uid = Number(targetUserId);
     const online = (onlineUsers.get(uid)?.size || 0) > 0;
     let room = null;
 
     for (const [roomId, state] of roomState.entries()) {
       if (state.participants.has(uid)) {
-        const row = db
-          .prepare('SELECT id, code, title, is_public FROM rooms WHERE id = ?')
-          .get(roomId);
+        const row = await dbGet('SELECT id, code, title, is_public FROM rooms WHERE id = ?', [roomId]);
         if (row) {
           const viewerInSameRoom = viewerUserId ? state.participants.has(Number(viewerUserId)) : false;
           if (row.is_public || viewerInSameRoom) {
@@ -107,23 +106,22 @@ function setupSocket(io) {
     }));
   }
 
-  function getBannedList(roomId) {
-    return db
-      .prepare(
-        `SELECT b.user_id, b.banned_at, u.username, u.display_name, u.avatar_url
-         FROM room_bans b
-         JOIN users u ON u.id = b.user_id
-         WHERE b.room_id = ?
-         ORDER BY b.banned_at DESC`
-      )
-      .all(roomId)
-      .map((r) => ({
-        userId: Number(r.user_id),
-        username: r.username,
-        displayName: r.display_name,
-        avatarUrl: r.avatar_url || '/assets/default-avatar.jpg',
-        bannedAt: r.banned_at,
-      }));
+  async function getBannedList(roomId) {
+    const rows = await dbAll(
+      `SELECT b.user_id, b.banned_at, u.username, u.display_name, u.avatar_url
+       FROM room_bans b
+       JOIN users u ON u.id = b.user_id
+       WHERE b.room_id = ?
+       ORDER BY b.banned_at DESC`,
+      [roomId]
+    );
+    return rows.map((r) => ({
+      userId: Number(r.user_id),
+      username: r.username,
+      displayName: r.display_name,
+      avatarUrl: r.avatar_url || '/assets/default-avatar.jpg',
+      bannedAt: r.banned_at,
+    }));
   }
 
   function buildRoomMeta(roomRow) {
@@ -140,20 +138,21 @@ function setupSocket(io) {
     };
   }
 
-  function persistMediaState(roomId, mediaState) {
-    db.prepare('UPDATE rooms SET active_mode = ?, media_state_json = ? WHERE id = ?').run(
+  async function persistMediaState(roomId, mediaState) {
+    await dbRun('UPDATE rooms SET active_mode = ?, media_state_json = ? WHERE id = ?', [
       mediaState.mode || 'screen',
       JSON.stringify(mediaState),
-      roomId
-    );
+      roomId,
+    ]);
   }
 
-  function insertAndEmitSystemMessage(roomId, content) {
-    const res = db
-      .prepare("INSERT INTO messages (room_id, user_id, type, content) VALUES (?, NULL, 'system', ?)")
-      .run(roomId, content);
+  async function insertAndEmitSystemMessage(roomId, content) {
+    const id = await dbInsert(
+      "INSERT INTO messages (room_id, user_id, type, content) VALUES (?, NULL, 'system', ?)",
+      [roomId, content]
+    );
     const msg = {
-      id: Number(res.lastInsertRowid),
+      id,
       roomId,
       userId: null,
       username: 'Sistem',
@@ -169,7 +168,7 @@ function setupSocket(io) {
     io.to(`room:${roomId}`).emit('chat:message', msg);
   }
 
-  function leaveCurrentRoom(socket, reasonText = null) {
+  async function leaveCurrentRoom(socket, reasonText = null) {
     const roomId = socketToRoom.get(socket.id);
     if (!roomId) return;
     socketToRoom.delete(socket.id);
@@ -188,13 +187,13 @@ function setupSocket(io) {
       io.to(`room:${roomId}`).emit('room:sharer-changed', { activeSharerId: null });
     }
 
-    const roomRow = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+    const roomRow = await dbGet('SELECT * FROM rooms WHERE id = ?', [roomId]);
     if (roomRow && Number(roomRow.host_id) === userId && state.participants.size > 0) {
       const nextHost = Array.from(state.participants.values())[0];
-      db.prepare('UPDATE rooms SET host_id = ? WHERE id = ?').run(nextHost.userId, roomId);
+      await dbRun('UPDATE rooms SET host_id = ? WHERE id = ?', [nextHost.userId, roomId]);
       roomRow.host_id = nextHost.userId;
       nextHost.canControl = true;
-      insertAndEmitSystemMessage(roomId, `${nextHost.displayName} yeni oda yöneticisi oldu.`);
+      await insertAndEmitSystemMessage(roomId, `${nextHost.displayName} yeni oda yöneticisi oldu.`);
       io.to(`room:${roomId}`).emit('room:updated', { room: buildRoomMeta(roomRow) });
     }
 
@@ -206,25 +205,25 @@ function setupSocket(io) {
     }
 
     if (reasonText) {
-      insertAndEmitSystemMessage(roomId, reasonText);
+      await insertAndEmitSystemMessage(roomId, reasonText);
     } else {
-      insertAndEmitSystemMessage(roomId, `${socket.user.displayName} odadan ayrıldı.`);
+      await insertAndEmitSystemMessage(roomId, `${socket.user.displayName} odadan ayrıldı.`);
     }
 
     if (state.participants.size === 0) {
       roomState.delete(roomId);
     }
 
-    notifyFriendsPresence(userId);
+    await notifyFriendsPresence(userId);
   }
 
-  function syncUserProfile(user) {
+  async function syncUserProfile(user) {
     for (const [roomId, state] of roomState.entries()) {
       const p = state.participants.get(user.id);
       if (p) {
         p.displayName = user.displayName;
         p.avatarUrl = user.avatarUrl;
-        const roomRow = db.prepare('SELECT host_id FROM rooms WHERE id = ?').get(roomId);
+        const roomRow = await dbGet('SELECT host_id FROM rooms WHERE id = ?', [roomId]);
         io.to(`room:${roomId}`).emit('room:participants', {
           participants: serializeParticipants(state, roomRow?.host_id || 0),
           hostId: Number(roomRow?.host_id || 0),
@@ -233,12 +232,12 @@ function setupSocket(io) {
     }
   }
 
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth?.token;
       if (!token) return next(new Error('Oturum belirteci eksik.'));
       const payload = verifyToken(token);
-      const user = getUserById(payload.sub);
+      const user = await getUserById(payload.sub);
       if (!user) return next(new Error('Kullanıcı bulunamadı.'));
       socket.user = user;
       next();
@@ -255,18 +254,19 @@ function setupSocket(io) {
     onlineUsers.get(userId).add(socket.id);
     notifyFriendsPresence(userId);
 
-    socket.on('room:join', ({ code, passcode }, ack) => {
+    socket.on('room:join', async ({ code, passcode }, ack) => {
       try {
         const cleanCode = String(code || '').trim().toUpperCase();
-        const roomRow = db.prepare('SELECT * FROM rooms WHERE code = ?').get(cleanCode);
+        const roomRow = await dbGet('SELECT * FROM rooms WHERE LOWER(code) = LOWER(?)', [cleanCode]);
         if (!roomRow) {
           return ack?.({ ok: false, error: 'Oda bulunamadı.' });
         }
 
         const roomId = Number(roomRow.id);
-        const banned = db
-          .prepare('SELECT 1 FROM room_bans WHERE room_id = ? AND user_id = ?')
-          .get(roomId, userId);
+        const banned = await dbGet('SELECT 1 AS ok FROM room_bans WHERE room_id = ? AND user_id = ?', [
+          roomId,
+          userId,
+        ]);
         if (banned) {
           return ack?.({ ok: false, error: 'Bu odadan yasaklandınız.' });
         }
@@ -285,10 +285,8 @@ function setupSocket(io) {
           return ack?.({ ok: false, error: 'Oda kapasitesi dolu.' });
         }
 
-        // Leave any previous room this socket was in
-        leaveCurrentRoom(socket);
+        await leaveCurrentRoom(socket);
 
-        // If user already had another socket in this room, kick old socket cleanly
         if (existingParticipant && existingParticipant.socketId !== socket.id) {
           const oldSocket = io.sockets.sockets.get(existingParticipant.socketId);
           if (oldSocket) {
@@ -298,7 +296,7 @@ function setupSocket(io) {
           }
         }
 
-        const freshUser = getUserById(userId) || socket.user;
+        const freshUser = (await getUserById(userId)) || socket.user;
         socket.user = freshUser;
 
         const participant = {
@@ -319,16 +317,17 @@ function setupSocket(io) {
         socketToRoom.set(socket.id, roomId);
         socket.join(`room:${roomId}`);
 
-        const recentMessages = db
-          .prepare(
+        const recentMessages = (
+          await dbAll(
             `SELECT m.*, u.username, u.display_name, u.avatar_url
              FROM messages m
              LEFT JOIN users u ON u.id = m.user_id
              WHERE m.room_id = ?
              ORDER BY m.id DESC
-             LIMIT 100`
+             LIMIT 100`,
+            [roomId]
           )
-          .all(roomId)
+        )
           .reverse()
           .map((m) => ({
             id: Number(m.id),
@@ -346,6 +345,7 @@ function setupSocket(io) {
           }));
 
         const participantsList = serializeParticipants(state, roomRow.host_id);
+        const bannedUsers = isHost ? await getBannedList(roomId) : [];
 
         ack?.({
           ok: true,
@@ -355,15 +355,15 @@ function setupSocket(io) {
           queue: state.queue,
           activeSharerId: state.activeSharerId,
           messages: recentMessages,
-          bannedUsers: isHost ? getBannedList(roomId) : [],
+          bannedUsers,
         });
 
         socket.to(`room:${roomId}`).emit('room:participants', {
           participants: participantsList,
           hostId: Number(roomRow.host_id),
         });
-        insertAndEmitSystemMessage(roomId, `${freshUser.displayName} odaya katıldı.`);
-        notifyFriendsPresence(userId);
+        await insertAndEmitSystemMessage(roomId, `${freshUser.displayName} odaya katıldı.`);
+        await notifyFriendsPresence(userId);
       } catch (err) {
         ack?.({ ok: false, error: err.message || 'Odaya katılınamadı.' });
       }
@@ -373,11 +373,11 @@ function setupSocket(io) {
       leaveCurrentRoom(socket);
     });
 
-    socket.on('room:state-update', (payload = {}) => {
+    socket.on('room:state-update', async (payload = {}) => {
       const roomId = socketToRoom.get(socket.id);
       if (!roomId) return;
       const state = roomState.get(roomId);
-      const roomRow = db.prepare('SELECT host_id FROM rooms WHERE id = ?').get(roomId);
+      const roomRow = await dbGet('SELECT host_id FROM rooms WHERE id = ?', [roomId]);
       if (!state || !roomRow) return;
       const p = state.participants.get(userId);
       if (!p) return;
@@ -437,36 +437,38 @@ function setupSocket(io) {
       }
     });
 
-    function canUserControlMedia(roomId) {
+    async function canUserControlMedia(roomId) {
       const state = roomState.get(roomId);
-      const roomRow = db.prepare('SELECT host_id, allow_guest_controls FROM rooms WHERE id = ?').get(roomId);
+      const roomRow = await dbGet('SELECT host_id, allow_guest_controls FROM rooms WHERE id = ?', [roomId]);
       if (!state || !roomRow) return false;
       if (Number(roomRow.host_id) === userId) return true;
       const p = state.participants.get(userId);
       return Boolean(roomRow.allow_guest_controls || p?.canControl);
     }
 
-    socket.on('media:set-mode', ({ mode }) => {
+    socket.on('media:set-mode', async ({ mode }) => {
       const roomId = socketToRoom.get(socket.id);
       if (!roomId || !['screen', 'youtube', 'video'].includes(mode)) return;
-      if (!canUserControlMedia(roomId)) return;
+      if (!(await canUserControlMedia(roomId))) return;
       const state = roomState.get(roomId);
+      if (!state) return;
       state.mediaState = {
         ...state.mediaState,
         mode,
         updatedAt: Date.now(),
       };
-      persistMediaState(roomId, state.mediaState);
+      await persistMediaState(roomId, state.mediaState);
       io.to(`room:${roomId}`).emit('media:sync', {
         mediaState: state.mediaState,
         byUserId: userId,
       });
     });
 
-    socket.on('media:sync', (patch = {}) => {
+    socket.on('media:sync', async (patch = {}) => {
       const roomId = socketToRoom.get(socket.id);
-      if (!roomId || !canUserControlMedia(roomId)) return;
+      if (!roomId || !(await canUserControlMedia(roomId))) return;
       const state = roomState.get(roomId);
+      if (!state) return;
       state.mediaState = {
         ...state.mediaState,
         mode: ['screen', 'youtube', 'video'].includes(patch.mode) ? patch.mode : state.mediaState.mode,
@@ -482,17 +484,18 @@ function setupSocket(io) {
         title: typeof patch.title === 'string' ? patch.title : state.mediaState.title,
         updatedAt: Date.now(),
       };
-      persistMediaState(roomId, state.mediaState);
+      await persistMediaState(roomId, state.mediaState);
       io.to(`room:${roomId}`).emit('media:sync', {
         mediaState: state.mediaState,
         byUserId: userId,
       });
     });
 
-    socket.on('media:queue-add', (item = {}) => {
+    socket.on('media:queue-add', async (item = {}) => {
       const roomId = socketToRoom.get(socket.id);
-      if (!roomId || !canUserControlMedia(roomId)) return;
+      if (!roomId || !(await canUserControlMedia(roomId))) return;
       const state = roomState.get(roomId);
+      if (!state) return;
       const entry = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         mode: item.mode === 'video' ? 'video' : 'youtube',
@@ -505,18 +508,20 @@ function setupSocket(io) {
       io.to(`room:${roomId}`).emit('media:queue', { queue: state.queue });
     });
 
-    socket.on('media:queue-remove', ({ id }) => {
+    socket.on('media:queue-remove', async ({ id }) => {
       const roomId = socketToRoom.get(socket.id);
-      if (!roomId || !canUserControlMedia(roomId)) return;
+      if (!roomId || !(await canUserControlMedia(roomId))) return;
       const state = roomState.get(roomId);
+      if (!state) return;
       state.queue = state.queue.filter((q) => q.id !== id);
       io.to(`room:${roomId}`).emit('media:queue', { queue: state.queue });
     });
 
-    socket.on('media:queue-play', ({ id }) => {
+    socket.on('media:queue-play', async ({ id }) => {
       const roomId = socketToRoom.get(socket.id);
-      if (!roomId || !canUserControlMedia(roomId)) return;
+      if (!roomId || !(await canUserControlMedia(roomId))) return;
       const state = roomState.get(roomId);
+      if (!state) return;
       const idx = state.queue.findIndex((q) => q.id === id);
       if (idx === -1) return;
       const [item] = state.queue.splice(idx, 1);
@@ -530,7 +535,7 @@ function setupSocket(io) {
         title: item.title,
         updatedAt: Date.now(),
       };
-      persistMediaState(roomId, state.mediaState);
+      await persistMediaState(roomId, state.mediaState);
       io.to(`room:${roomId}`).emit('media:queue', { queue: state.queue });
       io.to(`room:${roomId}`).emit('media:sync', {
         mediaState: state.mediaState,
@@ -538,53 +543,56 @@ function setupSocket(io) {
       });
     });
 
-    socket.on('chat:send', (payload = {}, ack) => {
-      const roomId = socketToRoom.get(socket.id);
-      if (!roomId) return ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
-      const state = roomState.get(roomId);
-      const p = state?.participants.get(userId);
-      if (!p) return ack?.({ ok: false, error: 'Katılımcı bulunamadı.' });
-      if (p.chatMuted) {
-        return ack?.({ ok: false, error: 'Oda yöneticisi sohbetinizi susturdu.' });
-      }
+    socket.on('chat:send', async (payload = {}, ack) => {
+      try {
+        const roomId = socketToRoom.get(socket.id);
+        if (!roomId) return ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        const state = roomState.get(roomId);
+        const p = state?.participants.get(userId);
+        if (!p) return ack?.({ ok: false, error: 'Katılımcı bulunamadı.' });
+        if (p.chatMuted) {
+          return ack?.({ ok: false, error: 'Oda yöneticisi sohbetinizi susturdu.' });
+        }
 
-      const type = ['text', 'image', 'video'].includes(payload.type) ? payload.type : 'text';
-      const content = String(payload.content || '').trim().slice(0, 2000);
-      const mediaUrl = payload.mediaUrl ? String(payload.mediaUrl) : null;
-      const mediaName = payload.mediaName ? String(payload.mediaName).slice(0, 200) : null;
-      const mediaMime = payload.mediaMime ? String(payload.mediaMime).slice(0, 100) : null;
+        const type = ['text', 'image', 'video'].includes(payload.type) ? payload.type : 'text';
+        const content = String(payload.content || '').trim().slice(0, 2000);
+        const mediaUrl = payload.mediaUrl ? String(payload.mediaUrl) : null;
+        const mediaName = payload.mediaName ? String(payload.mediaName).slice(0, 200) : null;
+        const mediaMime = payload.mediaMime ? String(payload.mediaMime).slice(0, 100) : null;
 
-      if (type === 'text' && !content) {
-        return ack?.({ ok: false, error: 'Boş mesaj gönderilemez.' });
-      }
-      if ((type === 'image' || type === 'video') && !mediaUrl) {
-        return ack?.({ ok: false, error: 'Medya bağlantısı eksik.' });
-      }
+        if (type === 'text' && !content) {
+          return ack?.({ ok: false, error: 'Boş mesaj gönderilemez.' });
+        }
+        if ((type === 'image' || type === 'video') && !mediaUrl) {
+          return ack?.({ ok: false, error: 'Medya bağlantısı eksik.' });
+        }
 
-      const res = db
-        .prepare(
+        const msgId = await dbInsert(
           `INSERT INTO messages (room_id, user_id, type, content, media_url, media_name, media_mime)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(roomId, userId, type, content, mediaUrl, mediaName, mediaMime);
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [roomId, userId, type, content, mediaUrl, mediaName, mediaMime]
+        );
 
-      const message = {
-        id: Number(res.lastInsertRowid),
-        roomId,
-        userId,
-        username: socket.user.username,
-        displayName: socket.user.displayName,
-        avatarUrl: socket.user.avatarUrl,
-        type,
-        content,
-        mediaUrl,
-        mediaName,
-        mediaMime,
-        createdAt: new Date().toISOString(),
-      };
+        const message = {
+          id: msgId,
+          roomId,
+          userId,
+          username: socket.user.username,
+          displayName: socket.user.displayName,
+          avatarUrl: socket.user.avatarUrl,
+          type,
+          content,
+          mediaUrl,
+          mediaName,
+          mediaMime,
+          createdAt: new Date().toISOString(),
+        };
 
-      io.to(`room:${roomId}`).emit('chat:message', message);
-      ack?.({ ok: true, message });
+        io.to(`room:${roomId}`).emit('chat:message', message);
+        ack?.({ ok: true, message });
+      } catch (err) {
+        ack?.({ ok: false, error: err.message || 'Mesaj gönderilemedi.' });
+      }
     });
 
     socket.on('chat:typing', ({ isTyping }) => {
@@ -610,51 +618,56 @@ function setupSocket(io) {
       });
     });
 
-    socket.on('friend:invite', ({ friendUserId, roomCode }, ack) => {
-      const targetId = Number(friendUserId);
-      const cleanCode = String(roomCode || '').trim().toUpperCase();
+    socket.on('friend:invite', async ({ friendUserId, roomCode }, ack) => {
+      try {
+        const targetId = Number(friendUserId);
+        const cleanCode = String(roomCode || '').trim().toUpperCase();
 
-      const rel = db
-        .prepare(
+        const rel = await dbGet(
           `SELECT id FROM friendships
-           WHERE status = 'accepted' AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))`
-        )
-        .get(userId, targetId, targetId, userId);
+           WHERE status = 'accepted' AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))`,
+          [userId, targetId, targetId, userId]
+        );
 
-      if (!rel) {
-        return ack?.({ ok: false, error: 'Sadece arkadaşlarınıza davet gönderebilirsiniz.' });
+        if (!rel) {
+          return ack?.({ ok: false, error: 'Sadece arkadaşlarınıza davet gönderebilirsiniz.' });
+        }
+
+        const roomRow = await dbGet('SELECT id, code, title FROM rooms WHERE LOWER(code) = LOWER(?)', [
+          cleanCode,
+        ]);
+        if (!roomRow) {
+          return ack?.({ ok: false, error: 'Oda bulunamadı.' });
+        }
+
+        emitToUser(targetId, 'friend:room-invite', {
+          from: socket.user,
+          room: {
+            id: Number(roomRow.id),
+            code: roomRow.code,
+            title: roomRow.title,
+          },
+          sentAt: Date.now(),
+        });
+        ack?.({ ok: true });
+      } catch (err) {
+        ack?.({ ok: false, error: err.message || 'Davet gönderilemedi.' });
       }
-
-      const roomRow = db.prepare('SELECT id, code, title FROM rooms WHERE code = ?').get(cleanCode);
-      if (!roomRow) {
-        return ack?.({ ok: false, error: 'Oda bulunamadı.' });
-      }
-
-      emitToUser(targetId, 'friend:room-invite', {
-        from: socket.user,
-        room: {
-          id: Number(roomRow.id),
-          code: roomRow.code,
-          title: roomRow.title,
-        },
-        sentAt: Date.now(),
-      });
-      ack?.({ ok: true });
     });
 
     // ---- Host Moderation ----
-    function requireHost() {
+    async function requireHost() {
       const roomId = socketToRoom.get(socket.id);
       if (!roomId) return null;
-      const roomRow = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+      const roomRow = await dbGet('SELECT * FROM rooms WHERE id = ?', [roomId]);
       if (!roomRow || Number(roomRow.host_id) !== userId) return null;
       const state = roomState.get(roomId);
       if (!state) return null;
       return { roomId, roomRow, state };
     }
 
-    socket.on('mod:force-mute', ({ targetUserId }) => {
-      const ctx = requireHost();
+    socket.on('mod:force-mute', async ({ targetUserId }) => {
+      const ctx = await requireHost();
       if (!ctx) return;
       const target = ctx.state.participants.get(Number(targetUserId));
       if (!target) return;
@@ -666,8 +679,8 @@ function setupSocket(io) {
       });
     });
 
-    socket.on('mod:chat-mute', ({ targetUserId, muted }) => {
-      const ctx = requireHost();
+    socket.on('mod:chat-mute', async ({ targetUserId, muted }) => {
+      const ctx = await requireHost();
       if (!ctx) return;
       const target = ctx.state.participants.get(Number(targetUserId));
       if (!target || target.userId === userId) return;
@@ -678,8 +691,8 @@ function setupSocket(io) {
       });
     });
 
-    socket.on('mod:set-control', ({ targetUserId, canControl }) => {
-      const ctx = requireHost();
+    socket.on('mod:set-control', async ({ targetUserId, canControl }) => {
+      const ctx = await requireHost();
       if (!ctx) return;
       const target = ctx.state.participants.get(Number(targetUserId));
       if (!target || target.userId === userId) return;
@@ -690,8 +703,8 @@ function setupSocket(io) {
       });
     });
 
-    socket.on('mod:kick', ({ targetUserId }) => {
-      const ctx = requireHost();
+    socket.on('mod:kick', async ({ targetUserId }) => {
+      const ctx = await requireHost();
       if (!ctx) return;
       const tid = Number(targetUserId);
       const target = ctx.state.participants.get(tid);
@@ -700,46 +713,49 @@ function setupSocket(io) {
       const targetSocket = io.sockets.sockets.get(target.socketId);
       if (targetSocket) {
         targetSocket.emit('room:kicked', { reason: 'Oda yöneticisi tarafından odadan çıkarıldınız.' });
-        leaveCurrentRoom(targetSocket, `${target.displayName} odadan çıkarıldı.`);
+        await leaveCurrentRoom(targetSocket, `${target.displayName} odadan çıkarıldı.`);
       }
     });
 
-    socket.on('mod:ban', ({ targetUserId }) => {
-      const ctx = requireHost();
+    socket.on('mod:ban', async ({ targetUserId }) => {
+      const ctx = await requireHost();
       if (!ctx) return;
       const tid = Number(targetUserId);
       if (tid === userId) return;
 
-      db.prepare('INSERT OR IGNORE INTO room_bans (room_id, user_id) VALUES (?, ?)').run(ctx.roomId, tid);
+      await dbRun(
+        'INSERT INTO room_bans (room_id, user_id) VALUES (?, ?) ON CONFLICT (room_id, user_id) DO NOTHING',
+        [ctx.roomId, tid]
+      );
       const target = ctx.state.participants.get(tid);
       if (target) {
         const targetSocket = io.sockets.sockets.get(target.socketId);
         if (targetSocket) {
           targetSocket.emit('room:banned', { reason: 'Oda yöneticisi tarafından bu odadan yasaklandınız.' });
-          leaveCurrentRoom(targetSocket, `${target.displayName} odadan yasaklandı.`);
+          await leaveCurrentRoom(targetSocket, `${target.displayName} odadan yasaklandı.`);
         }
       }
-      socket.emit('room:bans-updated', { bannedUsers: getBannedList(ctx.roomId) });
+      socket.emit('room:bans-updated', { bannedUsers: await getBannedList(ctx.roomId) });
     });
 
-    socket.on('mod:unban', ({ targetUserId }) => {
-      const ctx = requireHost();
+    socket.on('mod:unban', async ({ targetUserId }) => {
+      const ctx = await requireHost();
       if (!ctx) return;
-      db.prepare('DELETE FROM room_bans WHERE room_id = ? AND user_id = ?').run(
+      await dbRun('DELETE FROM room_bans WHERE room_id = ? AND user_id = ?', [
         ctx.roomId,
-        Number(targetUserId)
-      );
-      socket.emit('room:bans-updated', { bannedUsers: getBannedList(ctx.roomId) });
+        Number(targetUserId),
+      ]);
+      socket.emit('room:bans-updated', { bannedUsers: await getBannedList(ctx.roomId) });
     });
 
-    socket.on('mod:transfer-host', ({ targetUserId }) => {
-      const ctx = requireHost();
+    socket.on('mod:transfer-host', async ({ targetUserId }) => {
+      const ctx = await requireHost();
       if (!ctx) return;
       const tid = Number(targetUserId);
       const target = ctx.state.participants.get(tid);
-      if (!target || tid === userId) return;
+      if (!target || target.userId === userId) return;
 
-      db.prepare('UPDATE rooms SET host_id = ? WHERE id = ?').run(tid, ctx.roomId);
+      await dbRun('UPDATE rooms SET host_id = ? WHERE id = ?', [tid, ctx.roomId]);
       ctx.roomRow.host_id = tid;
       target.canControl = true;
 
@@ -748,12 +764,12 @@ function setupSocket(io) {
         participants: serializeParticipants(ctx.state, tid),
         hostId: tid,
       });
-      io.to(target.socketId).emit('room:bans-updated', { bannedUsers: getBannedList(ctx.roomId) });
-      insertAndEmitSystemMessage(ctx.roomId, `${target.displayName} yeni oda yöneticisi oldu.`);
+      io.to(target.socketId).emit('room:bans-updated', { bannedUsers: await getBannedList(ctx.roomId) });
+      await insertAndEmitSystemMessage(ctx.roomId, `${target.displayName} yeni oda yöneticisi oldu.`);
     });
 
-    socket.on('mod:update-room', (patch = {}) => {
-      const ctx = requireHost();
+    socket.on('mod:update-room', async (patch = {}) => {
+      const ctx = await requireHost();
       if (!ctx) return;
 
       const title =
@@ -772,11 +788,12 @@ function setupSocket(io) {
             : 0
           : ctx.roomRow.allow_guest_controls;
 
-      db.prepare(
-        'UPDATE rooms SET title = ?, is_public = ?, max_users = ?, allow_guest_controls = ? WHERE id = ?'
-      ).run(title, isPublic, maxUsers, allowGuestControls, ctx.roomId);
+      await dbRun(
+        'UPDATE rooms SET title = ?, is_public = ?, max_users = ?, allow_guest_controls = ? WHERE id = ?',
+        [title, isPublic, maxUsers, allowGuestControls, ctx.roomId]
+      );
 
-      const updatedRow = db.prepare('SELECT * FROM rooms WHERE id = ?').get(ctx.roomId);
+      const updatedRow = await dbGet('SELECT * FROM rooms WHERE id = ?', [ctx.roomId]);
       if (typeof patch.allowGuestControls === 'boolean') {
         for (const p of ctx.state.participants.values()) {
           if (p.userId !== Number(updatedRow.host_id)) {
@@ -792,18 +809,18 @@ function setupSocket(io) {
       });
     });
 
-    socket.on('mod:regenerate-code', () => {
-      const ctx = requireHost();
+    socket.on('mod:regenerate-code', async () => {
+      const ctx = await requireHost();
       if (!ctx) return;
-      const newCode = createUniqueRoomCode();
-      db.prepare('UPDATE rooms SET code = ? WHERE id = ?').run(newCode, ctx.roomId);
-      const updatedRow = db.prepare('SELECT * FROM rooms WHERE id = ?').get(ctx.roomId);
+      const newCode = await createUniqueRoomCode();
+      await dbRun('UPDATE rooms SET code = ? WHERE id = ?', [newCode, ctx.roomId]);
+      const updatedRow = await dbGet('SELECT * FROM rooms WHERE id = ?', [ctx.roomId]);
       io.to(`room:${ctx.roomId}`).emit('room:updated', { room: buildRoomMeta(updatedRow) });
-      insertAndEmitSystemMessage(ctx.roomId, `Oda davet kodu yenilendi: ${newCode}`);
+      await insertAndEmitSystemMessage(ctx.roomId, `Oda davet kodu yenilendi: ${newCode}`);
     });
 
-    socket.on('disconnect', () => {
-      leaveCurrentRoom(socket);
+    socket.on('disconnect', async () => {
+      await leaveCurrentRoom(socket);
       const sockets = onlineUsers.get(userId);
       if (sockets) {
         sockets.delete(socket.id);
@@ -811,7 +828,7 @@ function setupSocket(io) {
           onlineUsers.delete(userId);
         }
       }
-      notifyFriendsPresence(userId);
+      await notifyFriendsPresence(userId);
     });
   });
 
