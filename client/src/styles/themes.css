@@ -796,6 +796,7 @@ html[data-theme='pink'] .hero-banner-scrim {
 
 .stage-column {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   height: 100%;
   display: flex;
@@ -1165,11 +1166,12 @@ html[data-theme='pink'] .hero-banner-scrim {
   .room-layout {
     height: auto;
     min-height: 100dvh;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
   .room-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     padding: 8px;
     gap: 10px;
   }
