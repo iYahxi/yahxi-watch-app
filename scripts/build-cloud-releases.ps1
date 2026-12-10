@@ -54,7 +54,12 @@ $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
 npm --prefix "$root\desktop" run dist
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Copy-Item "$root\desktop\dist\Yahxi-Watch-Desktop.exe" "$root\releases\Yahxi-Watch-Desktop.exe" -Force
+Copy-Item "$root\desktop\dist\Yahxi-Watch-Desktop.exe" "$root\releases\Yahxi-Watch-Desktop-Bulut.exe" -Force
+try {
+  Copy-Item "$root\desktop\dist\Yahxi-Watch-Desktop.exe" "$root\releases\Yahxi-Watch-Desktop.exe" -Force -ErrorAction Stop
+} catch {
+  Write-Host "Not: Eski Yahxi-Watch-Desktop.exe açık olduğu için güncel sürüm Yahxi-Watch-Desktop-Bulut.exe olarak kaydedildi." -ForegroundColor Yellow
+}
 
 Write-Host "`n==> Tamamlandı! Hazır dosyalar:" -ForegroundColor Green
 Get-ChildItem "$root\releases" | Select-Object Name, Length

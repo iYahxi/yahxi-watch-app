@@ -294,36 +294,33 @@ export default function RoomView({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="btn btn-secondary"
-            style={{ minHeight: 34, padding: '0 10px', fontSize: '0.8rem' }}
+            className="btn btn-secondary btn-sm"
             onClick={() => copyValue(room.code, 'code')}
             title="Davet Kodunu Kopyala"
           >
-            {copiedType === 'code' ? <Check size={14} /> : <Copy size={14} />}
+            {copiedType === 'code' ? <Check size={15} /> : <Copy size={15} />}
             <span>Kod: {room.code}</span>
           </button>
 
           <button
             type="button"
-            className="btn btn-secondary"
-            style={{ minHeight: 34, padding: '0 10px', fontSize: '0.8rem' }}
+            className="btn btn-secondary btn-sm"
             onClick={() => copyValue(inviteLink, 'link')}
             title="Davet Linkini Kopyala"
           >
-            {copiedType === 'link' ? <Check size={14} /> : <Copy size={14} />}
+            {copiedType === 'link' ? <Check size={15} /> : <Copy size={15} />}
             <span className="hide-mobile">Davet Linki</span>
           </button>
 
           <button
             type="button"
-            className="btn btn-primary"
-            style={{ minHeight: 34, padding: '0 10px', fontSize: '0.8rem' }}
+            className="btn btn-primary btn-sm"
             onClick={onOpenFriends}
           >
-            <UserPlus size={14} />
+            <UserPlus size={15} />
             <span className="hide-mobile">Arkadaş Davet</span>
           </button>
 
@@ -425,19 +422,19 @@ export default function RoomView({
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', gap: 4 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
                 {REACTION_BAR.map((em) => (
                   <button
                     key={em}
                     type="button"
                     onClick={() => socket.emit('chat:reaction', { emoji: em })}
                     style={{
-                      width: 34,
-                      height: 34,
-                      borderRadius: 10,
+                      width: 40,
+                      height: 40,
+                      borderRadius: 12,
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-subtle)',
-                      fontSize: '1.05rem',
+                      fontSize: '1.15rem',
                     }}
                     title="Tepki Gönder"
                   >

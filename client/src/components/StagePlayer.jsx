@@ -288,8 +288,8 @@ export default function StagePlayer({
   return (
     <div className="stage-column">
       {/* Mode bar */}
-      <div className="glass-panel" style={{ borderRadius: 16, padding: '8px 12px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+      <div className="glass-panel" style={{ borderRadius: 18, padding: '10px 14px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {[
             { id: 'screen', label: 'Ekran Paylaşımı', Icon: Monitor },
             { id: 'youtube', label: 'YouTube', Icon: Youtube },
@@ -300,51 +300,48 @@ export default function StagePlayer({
               type="button"
               disabled={!canControl && mediaState.mode !== id}
               className={`btn ${mediaState.mode === id ? 'btn-primary' : 'btn-secondary'}`}
-              style={{ minHeight: 34, padding: '0 12px', fontSize: '0.82rem' }}
+              style={{ minHeight: 42, padding: '0 16px' }}
               onClick={() => canControl && socket.emit('media:set-mode', { mode: id })}
             >
-              <Icon size={15} /> {label}
+              <Icon size={17} /> {label}
             </button>
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <button
             type="button"
             className="btn btn-secondary btn-icon"
-            style={{ width: 34, height: 34, minWidth: 34 }}
             onClick={togglePip}
             title="Pencere İçinde Pencere (PiP)"
           >
-            <PictureInPicture2 size={15} />
+            <PictureInPicture2 size={17} />
           </button>
           <button
             type="button"
             className="btn btn-secondary btn-icon"
-            style={{ width: 34, height: 34, minWidth: 34 }}
             onClick={toggleFullscreen}
             title="Tam Ekran"
           >
-            <Maximize2 size={15} />
+            <Maximize2 size={17} />
           </button>
           <button
             type="button"
             className="btn btn-secondary btn-icon hide-mobile"
-            style={{ width: 34, height: 34, minWidth: 34 }}
             onClick={onToggleTheaterMode}
             title={theaterMode ? 'Paneli Göster' : 'Sinema Modu'}
           >
-            {theaterMode ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
+            {theaterMode ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
           </button>
         </div>
       </div>
 
       {/* Mode Specific Controls */}
       {mediaState.mode === 'screen' && (
-        <div className="glass-panel" style={{ borderRadius: 16, padding: '8px 12px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        <div className="glass-panel" style={{ borderRadius: 18, padding: '10px 14px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
           <select
             className="input"
-            style={{ width: 'auto', minHeight: 34, padding: '4px 10px', fontSize: '0.82rem' }}
+            style={{ width: 'auto', minHeight: 42, padding: '6px 12px' }}
             value={screenPreset}
             onChange={(e) => onScreenPresetChange(e.target.value)}
             disabled={Boolean(localScreenStream)}
@@ -358,7 +355,7 @@ export default function StagePlayer({
 
           <select
             className="input"
-            style={{ width: 'auto', minHeight: 34, padding: '4px 10px', fontSize: '0.82rem' }}
+            style={{ width: 'auto', minHeight: 42, padding: '6px 12px' }}
             value={contentHint}
             onChange={(e) => onContentHintChange(e.target.value)}
             disabled={Boolean(localScreenStream)}
@@ -367,7 +364,7 @@ export default function StagePlayer({
             <option value="detail">Mod: Keskin Ekran / Metin</option>
           </select>
 
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', cursor: 'pointer' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: '0.9rem', fontWeight: 600, cursor: 'pointer' }}>
             <input
               type="checkbox"
               checked={includeSystemAudio}
@@ -379,18 +376,18 @@ export default function StagePlayer({
 
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
             {localScreenStream ? (
-              <button type="button" className="btn btn-danger" style={{ minHeight: 34, padding: '0 12px', fontSize: '0.82rem' }} onClick={onStopScreenShare}>
-                <MonitorOff size={15} /> Paylaşımı Durdur
+              <button type="button" className="btn btn-danger" style={{ minHeight: 42 }} onClick={onStopScreenShare}>
+                <MonitorOff size={17} /> Paylaşımı Durdur
               </button>
             ) : (
               <button
                 type="button"
                 className="btn btn-primary"
-                style={{ minHeight: 34, padding: '0 12px', fontSize: '0.82rem' }}
+                style={{ minHeight: 42 }}
                 disabled={!canControl}
                 onClick={onStartScreenShare}
               >
-                <Monitor size={15} /> Ekran Paylaş
+                <Monitor size={17} /> Ekran Paylaş
               </button>
             )}
           </div>
@@ -398,34 +395,34 @@ export default function StagePlayer({
       )}
 
       {mediaState.mode === 'youtube' && (
-        <div className="glass-panel" style={{ borderRadius: 16, padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className="glass-panel" style={{ borderRadius: 18, padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <form onSubmit={handlePlayYouTube} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <input
               className="input"
-              style={{ flex: 1, minWidth: 180, minHeight: 36 }}
+              style={{ flex: 1, minWidth: 200, minHeight: 44 }}
               placeholder={canControl ? 'YouTube linki veya video ID yapıştır...' : 'Yönetici kontrolü bekleniyor...'}
               value={ytInput}
               onChange={(e) => setYtInput(e.target.value)}
               disabled={!canControl}
             />
-            <button type="submit" className="btn btn-primary" style={{ minHeight: 36 }} disabled={!canControl}>
-              <Play size={14} /> Aç
+            <button type="submit" className="btn btn-primary" style={{ minHeight: 44 }} disabled={!canControl}>
+              <Play size={16} /> Aç
             </button>
-            <button type="button" className="btn btn-secondary" style={{ minHeight: 36 }} disabled={!canControl} onClick={handleQueueYouTube}>
-              <ListPlus size={15} /> Sıraya Ekle
+            <button type="button" className="btn btn-secondary" style={{ minHeight: 44 }} disabled={!canControl} onClick={handleQueueYouTube}>
+              <ListPlus size={16} /> Sıraya Ekle
             </button>
             <button
               type="button"
               className="btn btn-secondary"
-              style={{ minHeight: 36 }}
+              style={{ minHeight: 44 }}
               onClick={() => ytPlayerRef.current && applyRemoteYtState(ytPlayerRef.current, mediaState)}
             >
-              <RefreshCw size={14} /> Senkronize
+              <RefreshCw size={16} /> Senkronize
             </button>
             <button
               type="button"
               className="btn btn-secondary"
-              style={{ minHeight: 36 }}
+              style={{ minHeight: 44 }}
               onClick={() => setShowQueue((v) => !v)}
             >
               Sıra ({queue.length})
@@ -474,23 +471,23 @@ export default function StagePlayer({
       )}
 
       {mediaState.mode === 'video' && (
-        <div className="glass-panel" style={{ borderRadius: 16, padding: '8px 12px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="glass-panel" style={{ borderRadius: 18, padding: '10px 14px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <form onSubmit={handlePlayDirectUrl} style={{ display: 'flex', gap: 8, flex: 1, minWidth: 220 }}>
             <input
               className="input"
-              style={{ flex: 1, minHeight: 36 }}
+              style={{ flex: 1, minHeight: 44 }}
               placeholder="Doğrudan MP4/WebM linki yapıştır..."
               value={videoUrlInput}
               onChange={(e) => setVideoUrlInput(e.target.value)}
               disabled={!canControl}
             />
-            <button type="submit" className="btn btn-primary" style={{ minHeight: 36 }} disabled={!canControl}>
-              <Play size={14} /> Oynat
+            <button type="submit" className="btn btn-primary" style={{ minHeight: 44 }} disabled={!canControl}>
+              <Play size={16} /> Oynat
             </button>
           </form>
 
-          <label className="btn btn-secondary" style={{ minHeight: 36, cursor: canControl ? 'pointer' : 'not-allowed', opacity: canControl ? 1 : 0.5 }}>
-            <Upload size={15} /> Cihazdan Film Seç (P2P Yayınla)
+          <label className="btn btn-secondary" style={{ minHeight: 44, cursor: canControl ? 'pointer' : 'not-allowed', opacity: canControl ? 1 : 0.5 }}>
+            <Upload size={16} /> Cihazdan Film Seç (P2P Yayınla)
             <input type="file" accept="video/*" hidden disabled={!canControl} onChange={handleLocalMoviePick} />
           </label>
         </div>
@@ -523,13 +520,19 @@ export default function StagePlayer({
               muted={isLocalStream}
             />
           ) : (
-            <div style={{ textAlign: 'center', padding: 24, color: 'rgba(255,255,255,0.75)', maxWidth: 420 }}>
-              <Monitor size={46} style={{ margin: '0 auto 12px', color: 'var(--accent)' }} />
-              <div style={{ fontWeight: 700, fontSize: '1.05rem', marginBottom: 6 }}>
-                Ekran Paylaşımı Bekleniyor
-              </div>
-              <div style={{ fontSize: '0.86rem', opacity: 0.8 }}>
-                Yukarıdan kaliteyi seçip <strong>Ekran Paylaş</strong> butonuna basarak sınırsız FPS &amp; çözünürlükle film veya masaüstü yayını başlatabilirsin.
+            <div className="stage-empty">
+              <img src="/assets/splash-desktop.jpg" alt="" className="stage-empty-bg" />
+              <div className="stage-empty-card">
+                <Monitor size={50} style={{ color: 'var(--accent)' }} />
+                <div style={{ fontWeight: 800, fontSize: '1.2rem' }}>Ekran Paylaşımı Hazır</div>
+                <div style={{ fontSize: '0.92rem', opacity: 0.85, lineHeight: 1.5 }}>
+                  Sınırsız FPS &amp; çözünürlükle ekranını ve sistem sesini arkadaşlarınla paylaş.
+                </div>
+                {canControl && (
+                  <button type="button" className="btn btn-primary btn-lg" onClick={onStartScreenShare}>
+                    <Monitor size={20} /> Ekran Paylaşımını Başlat
+                  </button>
+                )}
               </div>
             </div>
           )
@@ -542,13 +545,14 @@ export default function StagePlayer({
               <div ref={ytContainerRef} style={{ width: '100%', height: '100%' }} />
             </div>
           ) : (
-            <div style={{ textAlign: 'center', padding: 24, color: 'rgba(255,255,255,0.75)' }}>
-              <Youtube size={48} style={{ margin: '0 auto 12px', color: '#ef4444' }} />
-              <div style={{ fontWeight: 700, fontSize: '1.05rem', marginBottom: 6 }}>
-                Birlikte YouTube İzle
-              </div>
-              <div style={{ fontSize: '0.86rem', opacity: 0.8 }}>
-                Yukarıya bir YouTube bağlantısı yapıştırın — durdurma, sarma ve oynatma herkeste senkronize olur.
+            <div className="stage-empty">
+              <img src="/assets/splash-desktop.jpg" alt="" className="stage-empty-bg" />
+              <div className="stage-empty-card">
+                <Youtube size={52} style={{ color: '#ef4444' }} />
+                <div style={{ fontWeight: 800, fontSize: '1.2rem' }}>Birlikte YouTube İzle</div>
+                <div style={{ fontSize: '0.92rem', opacity: 0.85, lineHeight: 1.5 }}>
+                  Yukarıdaki kutuya YouTube linkini yapıştır — oynatma, durdurma ve sarma herkeste aynı anda senkronize olur.
+                </div>
               </div>
             </div>
           )
@@ -610,13 +614,20 @@ export default function StagePlayer({
               }}
             />
           ) : (
-            <div style={{ textAlign: 'center', padding: 24, color: 'rgba(255,255,255,0.75)', maxWidth: 440 }}>
-              <Film size={46} style={{ margin: '0 auto 12px', color: 'var(--accent)' }} />
-              <div style={{ fontWeight: 700, fontSize: '1.05rem', marginBottom: 6 }}>
-                Film / Video Oynatıcı
-              </div>
-              <div style={{ fontSize: '0.86rem', opacity: 0.8 }}>
-                Doğrudan MP4/WebM linki girin veya <strong>Cihazdan Film Seç</strong> ile bilgisayarınızdaki filmi yüklemeden doğrudan P2P yayınlayın.
+            <div className="stage-empty">
+              <img src="/assets/splash-desktop.jpg" alt="" className="stage-empty-bg" />
+              <div className="stage-empty-card">
+                <Film size={50} style={{ color: 'var(--accent)' }} />
+                <div style={{ fontWeight: 800, fontSize: '1.2rem' }}>Film / Video Oynatıcı</div>
+                <div style={{ fontSize: '0.92rem', opacity: 0.85, lineHeight: 1.5 }}>
+                  Bilgisayarındaki filmi yüklemeden doğrudan P2P yayınla veya yukarıdan MP4/WebM linki aç.
+                </div>
+                {canControl && (
+                  <label className="btn btn-primary btn-lg" style={{ cursor: 'pointer' }}>
+                    <Upload size={20} /> Bilgisayardan Film Seç
+                    <input type="file" accept="video/*" hidden onChange={handleLocalMoviePick} />
+                  </label>
+                )}
               </div>
             </div>
           )

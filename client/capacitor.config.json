@@ -1,9 +1,9 @@
-{
-  "appId": "com.yahxi.watch",
-  "appName": "Yahxi Watch",
-  "webDir": "dist",
-  "server": {
-    "androidScheme": "http",
-    "cleartext": true
-  }
+﻿{
+    "appId":  "com.yahxi.watch",
+    "webDir":  "dist",
+    "appName":  "Yahxi Watch",
+    "server":  {
+                   "androidScheme":  "https",
+                   "cleartext":  true
+               }
 }

@@ -108,6 +108,9 @@ router.post('/', authMiddleware, (req, res) => {
 
     const passcode = String(req.body?.passcode || '').trim();
     const allowGuestControls = req.body?.allowGuestControls === false ? 0 : 1;
+    const initialMode = ['screen', 'youtube', 'video'].includes(req.body?.initialMode)
+      ? req.body.initialMode
+      : 'screen';
 
     if (title.length > 60) {
       return res.status(400).json({ error: 'Oda adı en fazla 60 karakter olabilir.' });
@@ -123,7 +126,7 @@ router.post('/', authMiddleware, (req, res) => {
     }
 
     const initialMedia = JSON.stringify({
-      mode: 'screen',
+      mode: initialMode,
       action: 'pause',
       currentTime: 0,
       playbackRate: 1,
@@ -136,7 +139,7 @@ router.post('/', authMiddleware, (req, res) => {
     const result = db
       .prepare(
         `INSERT INTO rooms (code, title, host_id, is_public, max_users, passcode_hash, passcode_salt, allow_guest_controls, active_mode, media_state_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'screen', ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         code,
@@ -147,6 +150,7 @@ router.post('/', authMiddleware, (req, res) => {
         passcodeHash,
         passcodeSalt,
         allowGuestControls,
+        initialMode,
         initialMedia
       );
 

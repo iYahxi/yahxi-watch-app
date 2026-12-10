@@ -1,34 +1,61 @@
 import { useEffect, useState } from 'react';
-import { Plus, Users, Lock, Globe, ArrowRight, RefreshCw, Tv, Monitor, Youtube, Film, Copy, Check, Smartphone } from 'lucide-react';
+import {
+  Plus,
+  Users,
+  Lock,
+  Globe,
+  ArrowRight,
+  RefreshCw,
+  Tv,
+  Monitor,
+  Youtube,
+  Film,
+  Copy,
+  Check,
+  Smartphone,
+  Home,
+  User,
+  Sparkles,
+  ShieldCheck,
+} from 'lucide-react';
 import { apiFetch, resolveMediaUrl } from '../lib/api';
 import ThemeSwitcher from './ThemeSwitcher';
+import FriendsPanel from './FriendsPanel';
 
 export default function Lobby({
   user,
+  socket,
   theme,
   onThemeChange,
   onOpenFriends,
   friendBadgeCount,
+  onBadgeCount,
   onOpenProfile,
   onJoinRoom,
 }) {
+  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'create' | 'friends'
   const [publicRooms, setPublicRooms] = useState([]);
   const [loadingRooms, setLoadingRooms] = useState(true);
   const [joinInput, setJoinInput] = useState('');
   const [joinError, setJoinError] = useState('');
 
-  const [showCreate, setShowCreate] = useState(false);
+  // Room Studio state
   const [title, setTitle] = useState(`${user.displayName} Sinema Odası`);
   const [isPublic, setIsPublic] = useState(true);
   const [maxUsers, setMaxUsers] = useState(2);
   const [passcode, setPasscode] = useState('');
   const [allowGuestControls, setAllowGuestControls] = useState(true);
+  const [initialMode, setInitialMode] = useState('screen');
   const [creating, setCreating] = useState(false);
 
   const [passcodePromptRoom, setPasscodePromptRoom] = useState(null);
   const [roomPassInput, setRoomPassInput] = useState('');
   const [lanUrls, setLanUrls] = useState([]);
   const [copiedLan, setCopiedLan] = useState(false);
+
+  const isCloudMode =
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'https:' || Boolean(import.meta.env.VITE_SERVER_URL));
 
   async function fetchPublicRooms() {
     setLoadingRooms(true);
@@ -40,10 +67,6 @@ export default function Lobby({
       setLoadingRooms(false);
     }
   }
-
-  const isCloudMode =
-    typeof window !== 'undefined' &&
-    (window.location.protocol === 'https:' || Boolean(import.meta.env.VITE_SERVER_URL));
 
   useEffect(() => {
     fetchPublicRooms();
@@ -89,8 +112,9 @@ export default function Lobby({
   }
 
   async function handleCreateRoom(e) {
-    e.preventDefault();
+    e?.preventDefault();
     setCreating(true);
+    setJoinError('');
     try {
       const res = await apiFetch('/api/rooms', {
         method: 'POST',
@@ -100,9 +124,9 @@ export default function Lobby({
           maxUsers: Number(maxUsers),
           passcode: passcode.trim(),
           allowGuestControls,
+          initialMode,
         },
       });
-      setShowCreate(false);
       onJoinRoom(res.room.code, passcode.trim());
     } catch (err) {
       setJoinError(err.message);
@@ -111,320 +135,678 @@ export default function Lobby({
     }
   }
 
-  function modeLabel(mode) {
+  async function createQuickRoom(mode, defaultTitle) {
+    setCreating(true);
+    try {
+      const res = await apiFetch('/api/rooms', {
+        method: 'POST',
+        body: {
+          title: `${user.displayName} • ${defaultTitle}`,
+          isPublic: true,
+          maxUsers: 2,
+          passcode: '',
+          allowGuestControls: true,
+          initialMode: mode,
+        },
+      });
+      onJoinRoom(res.room.code, '');
+    } catch (err) {
+      setJoinError(err.message);
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  function modeMeta(mode) {
     if (mode === 'youtube') return { text: 'YouTube', Icon: Youtube };
     if (mode === 'video') return { text: 'Film / Video', Icon: Film };
     return { text: 'Ekran Paylaşımı', Icon: Monitor };
   }
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <img src="/assets/logo.jpg" alt="Yahxi Watch" />
-          <span>Yahxi Watch</span>
+    <div className="desktop-shell">
+      {/* Desktop Left Navigation Rail */}
+      <aside className="left-rail">
+        <div className="brand" style={{ padding: '4px 6px 10px' }}>
+          <img src="/assets/logo.jpg" alt="Yahxi Watch" style={{ width: 44, height: 44, borderRadius: 13 }} />
+          <div>
+            <div style={{ fontSize: '1.12rem', fontWeight: 800 }}>Yahxi Watch</div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>Birlikte İzle</div>
+          </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <ThemeSwitcher theme={theme} onChange={onThemeChange} compact={window.innerWidth < 600} />
-
-          <button type="button" className="btn btn-secondary" onClick={onOpenFriends} style={{ position: 'relative' }}>
-            <Users size={16} />
-            <span className="hide-mobile">Arkadaşlar</span>
+        <nav className="rail-nav">
+          <button
+            type="button"
+            className={`rail-nav-btn ${activeTab === 'home' ? 'active' : ''}`}
+            onClick={() => setActiveTab('home')}
+          >
+            <Home size={19} /> Ana Sayfa
+          </button>
+          <button
+            type="button"
+            className={`rail-nav-btn ${activeTab === 'create' ? 'active' : ''}`}
+            onClick={() => setActiveTab('create')}
+          >
+            <Plus size={19} /> Oda Oluştur
+          </button>
+          <button
+            type="button"
+            className={`rail-nav-btn ${activeTab === 'friends' ? 'active' : ''}`}
+            onClick={() => {
+              if (window.innerWidth >= 1280) {
+                onOpenFriends();
+              } else {
+                setActiveTab('friends');
+              }
+            }}
+          >
+            <Users size={19} />
+            <span style={{ flex: 1 }}>Arkadaşlar</span>
             {friendBadgeCount > 0 && (
-              <span
-                style={{
-                  minWidth: 20,
-                  height: 20,
-                  padding: '0 6px',
-                  borderRadius: 999,
-                  background: 'var(--danger)',
-                  color: '#fff',
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
+              <span className="badge badge-live" style={{ padding: '2px 8px' }}>
                 {friendBadgeCount}
               </span>
             )}
           </button>
+        </nav>
 
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={onOpenProfile}
-            style={{ padding: '4px 10px 4px 6px' }}
-          >
+        {/* Quick Join Box inside Sidebar */}
+        <div
+          style={{
+            marginTop: 8,
+            padding: 14,
+            borderRadius: 18,
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 7 }}>
+            <Tv size={16} style={{ color: 'var(--accent)' }} />
+            Kodla Hemen Katıl
+          </div>
+          <form onSubmit={handleJoinSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <input
+              className="input"
+              style={{ minHeight: 42 }}
+              placeholder="Kod veya link yapıştır..."
+              value={joinInput}
+              onChange={(e) => setJoinInput(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+              Odaya Gir <ArrowRight size={16} />
+            </button>
+          </form>
+          {joinError && (
+            <div style={{ color: 'var(--danger)', fontSize: '0.8rem', fontWeight: 600 }}>{joinError}</div>
+          )}
+        </div>
+
+        <div className="rail-footer">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)' }}>TEMA</span>
+            <ThemeSwitcher theme={theme} onChange={onThemeChange} />
+          </div>
+
+          <button type="button" className="rail-profile-btn" onClick={onOpenProfile}>
             <img
               src={resolveMediaUrl(user.avatarUrl)}
               alt={user.displayName}
-              style={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}
+              style={{ width: 42, height: 42, borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--accent)' }}
             />
-            <span className="hide-mobile">{user.displayName}</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: '0.94rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {user.displayName}
+              </div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>@{user.username} • Ayarlar</div>
+            </div>
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Top Bar */}
+      <header className="mobile-topbar">
+        <div className="brand">
+          <img src="/assets/logo.jpg" alt="Yahxi Watch" />
+          <span>Yahxi Watch</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <ThemeSwitcher theme={theme} onChange={onThemeChange} compact />
+          <button type="button" className="btn btn-secondary btn-icon" onClick={onOpenProfile} title="Profil">
+            <img
+              src={resolveMediaUrl(user.avatarUrl)}
+              alt={user.displayName}
+              style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }}
+            />
           </button>
         </div>
       </header>
 
-      <main className="lobby-main">
-        <section className="lobby-hero-grid">
-          <div className="glass-panel" style={{ borderRadius: 24, padding: 24, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 18 }}>
-            <div>
-              <span className="badge badge-accent" style={{ marginBottom: 10 }}>
-                Sınırsız FPS • Sıfır Gereksiz Gecikme
-              </span>
-              <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.35rem, 2.5vw, 1.95rem)' }}>
-                Hoş geldin, {user.displayName}
-              </h1>
-              <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                Arkadaşınla 2 kişilik özel sinema odası aç veya herkese açık odalara katıl.
-                Masaüstü ekranını paylaş, YouTube aç veya birlikte video izle.
-              </p>
-            </div>
+      {/* Main Scrollable Canvas */}
+      <main className="main-canvas">
+        {activeTab === 'home' && (
+          <>
+            {/* Visual Cinema Hero Banner */}
+            <section className="hero-banner">
+              <img src="/assets/splash-desktop.jpg" alt="Yahxi Cinema" className="hero-banner-bg" />
+              <div className="hero-banner-scrim" />
+              <div className="hero-banner-content">
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="badge badge-accent">
+                    <Sparkles size={13} /> Sınırsız FPS &amp; Çözünürlük
+                  </span>
+                  <span className="badge" style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', borderColor: 'rgba(255,255,255,0.22)' }}>
+                    P2P Düşük Gecikme
+                  </span>
+                </div>
+                <h1 style={{ margin: 0, fontSize: 'clamp(1.6rem, 3vw, 2.35rem)', lineHeight: 1.15 }}>
+                  Hoş geldin, {user.displayName}!
+                </h1>
+                <p style={{ margin: 0, color: 'rgba(255,255,255,0.86)', fontSize: '1rem', lineHeight: 1.5 }}>
+                  Ekranını sistem sesiyle paylaş, YouTube veya bilgisayarındaki filmi aç, arkadaşlarınla sohbet ederek birlikte izle.
+                </p>
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
+                  <button type="button" className="btn btn-primary btn-lg" onClick={() => setActiveTab('create')}>
+                    <Plus size={20} /> Yeni Oda Oluştur
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-lg"
+                    style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', borderColor: 'rgba(255,255,255,0.28)' }}
+                    onClick={() => createQuickRoom('screen', 'Hızlı Sinema')}
+                    disabled={creating}
+                  >
+                    <Monitor size={19} /> Hızlı 2 Kişilik Oda Aç
+                  </button>
+                </div>
+              </div>
+            </section>
 
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
-                <Plus size={18} /> Yeni Oda Oluştur
-              </button>
-              <button type="button" className="btn btn-secondary" onClick={onOpenFriends}>
-                <Users size={16} /> Arkadaşlarını Davet Et
-              </button>
-            </div>
+            {/* Mobile Quick Join Card (shown neatly on <= 1023px where left rail is hidden) */}
+            {window.innerWidth <= 1023 && (
+              <section className="glass-panel" style={{ borderRadius: 22, padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontWeight: 700, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Tv size={18} style={{ color: 'var(--accent)' }} />
+                  Davet Kodu veya Linkle Katıl
+                </div>
+                <form onSubmit={handleJoinSubmit} style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    className="input"
+                    placeholder="Oda kodu (ör. YHX4K9P) veya link..."
+                    value={joinInput}
+                    onChange={(e) => setJoinInput(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn-primary">
+                    Gir <ArrowRight size={17} />
+                  </button>
+                </form>
+                {joinError && <div style={{ color: 'var(--danger)', fontSize: '0.84rem', fontWeight: 600 }}>{joinError}</div>}
+              </section>
+            )}
 
             {!isCloudMode && lanUrls.length > 0 && (
-              <div
+              <section
+                className="glass-panel"
                 style={{
+                  borderRadius: 18,
+                  padding: '12px 16px',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 10,
                   flexWrap: 'wrap',
-                  padding: '10px 12px',
-                  borderRadius: 14,
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-subtle)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
-                  <Smartphone size={15} style={{ color: 'var(--accent)' }} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.9rem' }}>
+                  <Smartphone size={18} style={{ color: 'var(--accent)' }} />
                   <span>
-                    Mobil APK Bağlantı Adresi: <strong>{lanUrls[0]}</strong>
+                    Yerel Ağ (Mobil) Adresi: <strong>{lanUrls[0]}</strong>
                   </span>
                 </div>
                 <button
                   type="button"
-                  className="btn btn-secondary"
-                  style={{ minHeight: 30, padding: '0 10px', fontSize: '0.76rem' }}
+                  className="btn btn-secondary btn-sm"
                   onClick={() => {
                     navigator.clipboard?.writeText(lanUrls[0]);
                     setCopiedLan(true);
                     setTimeout(() => setCopiedLan(false), 1800);
                   }}
                 >
-                  {copiedLan ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedLan ? <Check size={14} /> : <Copy size={14} />}
                   {copiedLan ? 'Kopyalandı' : 'Kopyala'}
                 </button>
+              </section>
+            )}
+
+            {/* 1-Click Quick Start Mode Cards */}
+            <section>
+              <h2 style={{ margin: '0 0 12px', fontSize: '1.15rem' }}>Tek Tıkla Başlat</h2>
+              <div className="quick-start-grid">
+                <button
+                  type="button"
+                  className="glass-panel quick-card"
+                  disabled={creating}
+                  onClick={() => createQuickRoom('screen', 'Ekran Yayını')}
+                >
+                  <div className="quick-card-icon">
+                    <Monitor size={26} />
+                  </div>
+                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>Ekran Paylaşımı</div>
+                  <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Sınırsız FPS &amp; çözünürlükle ekranını ve sistem sesini anında paylaş.
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className="glass-panel quick-card"
+                  disabled={creating}
+                  onClick={() => createQuickRoom('youtube', 'YouTube Partisi')}
+                >
+                  <div className="quick-card-icon">
+                    <Youtube size={26} />
+                  </div>
+                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>YouTube Partisi</div>
+                  <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Videoları sıraya ekle, durdurma ve sarmayı herkesle senkronize izle.
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className="glass-panel quick-card"
+                  disabled={creating}
+                  onClick={() => createQuickRoom('video', 'Film Gecesi')}
+                >
+                  <div className="quick-card-icon">
+                    <Film size={26} />
+                  </div>
+                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>Film / Video Gecesi</div>
+                  <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Bilgisayarındaki filmi yüklemeden doğrudan P2P yayınla veya MP4 linki aç.
+                  </div>
+                </button>
               </div>
-            )}
-          </div>
+            </section>
 
-          <div className="glass-panel" style={{ borderRadius: 24, padding: 24, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 12 }}>
-            <div style={{ fontWeight: 700, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Tv size={18} style={{ color: 'var(--accent)' }} />
-              Kod veya Davet Linki ile Katıl
-            </div>
-            <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
-              Sana gönderilen oda kodunu (ör. <strong>YHX4K9P</strong>) veya tam davet linkini yapıştır.
-            </p>
-            <form onSubmit={handleJoinSubmit} style={{ display: 'flex', gap: 8 }}>
-              <input
-                className="input"
-                placeholder="Oda kodu veya link yapıştır..."
-                value={joinInput}
-                onChange={(e) => setJoinInput(e.target.value)}
-              />
-              <button type="submit" className="btn btn-primary">
-                Katıl <ArrowRight size={16} />
-              </button>
-            </form>
-            {joinError && (
-              <div style={{ color: 'var(--danger)', fontSize: '0.84rem', fontWeight: 600 }}>{joinError}</div>
-            )}
-          </div>
-        </section>
+            {/* Public Rooms Grid */}
+            <section>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                <h2 style={{ margin: 0, fontSize: '1.18rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Globe size={19} style={{ color: 'var(--accent)' }} />
+                  Herkese Açık Odalar
+                </h2>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={fetchPublicRooms}>
+                  <RefreshCw size={15} /> Yenile
+                </button>
+              </div>
 
-        <section>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-            <h2 style={{ margin: 0, fontSize: '1.15rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Globe size={18} style={{ color: 'var(--accent)' }} />
-              Herkese Açık Odalar
-            </h2>
-            <button type="button" className="btn btn-secondary" onClick={fetchPublicRooms} style={{ minHeight: 34, padding: '0 12px', fontSize: '0.82rem' }}>
-              <RefreshCw size={14} /> Yenile
-            </button>
-          </div>
-
-          {loadingRooms ? (
-            <div style={{ color: 'var(--text-muted)', padding: 24 }}>Odalar yükleniyor...</div>
-          ) : publicRooms.length === 0 ? (
-            <div className="glass-panel" style={{ borderRadius: 20, padding: 28, textAlign: 'center', color: 'var(--text-secondary)' }}>
-              Henüz herkese açık oda yok. İlk odayı yukarıdan sen oluştur!
-            </div>
-          ) : (
-            <div className="rooms-grid">
-              {publicRooms.map((room) => {
-                const { text, Icon } = modeLabel(room.activeMode);
-                return (
-                  <div
-                    key={room.id}
-                    className="glass-panel"
-                    style={{ borderRadius: 20, padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 700, fontSize: '1.02rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {room.title}
-                        </div>
-                        <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                          Kod: <strong>{room.code}</strong>
-                        </div>
-                      </div>
-                      <span className={`badge ${room.onlineCount > 0 ? 'badge-live' : ''}`}>
-                        {room.onlineCount}/{room.maxUsers}
-                      </span>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <img
-                          src={resolveMediaUrl(room.host?.avatarUrl)}
-                          alt={room.host?.displayName}
-                          style={{ width: 26, height: 26, borderRadius: '50%', objectFit: 'cover' }}
-                        />
-                        <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                          {room.host?.displayName}
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <span className="badge">
-                          <Icon size={12} /> {text}
-                        </span>
-                        {room.requiresPasscode && (
-                          <span className="badge">
-                            <Lock size={12} /> Şifreli
+              {loadingRooms ? (
+                <div style={{ color: 'var(--text-muted)', padding: 24 }}>Odalar yükleniyor...</div>
+              ) : publicRooms.length === 0 ? (
+                <div
+                  className="glass-panel"
+                  style={{
+                    borderRadius: 22,
+                    padding: 32,
+                    textAlign: 'center',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 14,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>Şu an herkese açık oda yok</div>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
+                    İlk odayı sen açıp arkadaşlarını davet koduyla çağırabilirsin!
+                  </div>
+                  <button type="button" className="btn btn-primary" onClick={() => setActiveTab('create')}>
+                    <Plus size={18} /> Oda Oluştur
+                  </button>
+                </div>
+              ) : (
+                <div className="rooms-grid">
+                  {publicRooms.map((room) => {
+                    const { text, Icon } = modeMeta(room.activeMode);
+                    return (
+                      <div key={room.id} className="glass-panel room-card">
+                        <div className="room-card-banner">
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontWeight: 800,
+                                fontSize: '1.08rem',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {room.title}
+                            </div>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                              Kod: <strong>{room.code}</strong>
+                            </div>
+                          </div>
+                          <span className={`badge ${room.onlineCount > 0 ? 'badge-live' : ''}`} style={{ fontSize: '0.82rem', padding: '6px 12px' }}>
+                            {room.onlineCount}/{room.maxUsers} Kişi
                           </span>
-                        )}
-                      </div>
-                    </div>
+                        </div>
 
+                        <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <img
+                                src={resolveMediaUrl(room.host?.avatarUrl)}
+                                alt={room.host?.displayName}
+                                style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }}
+                              />
+                              <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>
+                                {room.host?.displayName}
+                              </span>
+                            </div>
+
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <span className="badge">
+                                <Icon size={13} /> {text}
+                              </span>
+                              {room.requiresPasscode && (
+                                <span className="badge">
+                                  <Lock size={13} /> Şifreli
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ width: '100%' }}
+                            onClick={() => handleRoomCardClick(room)}
+                          >
+                            Odaya Gir <ArrowRight size={17} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {activeTab === 'create' && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+            <div>
+              <h1 style={{ margin: '0 0 6px', fontSize: '1.6rem' }}>Yeni İzleme Odası Oluştur</h1>
+              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                Odanı özelleştir, kaç kişi katılacağını seç ve davet kodu veya linkiyle arkadaşlarını çağır.
+              </p>
+            </div>
+
+            <div className="create-studio-grid">
+              <form
+                onSubmit={handleCreateRoom}
+                className="glass-panel"
+                style={{ borderRadius: 24, padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}
+              >
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: 8 }}>
+                    Oda Adı
+                  </label>
+                  <input
+                    className="input"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Örn: Hafta Sonu Film Gecesi"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: 8 }}>
+                    Görünürlük
+                  </label>
+                  <div className="option-cards-2">
                     <button
                       type="button"
-                      className="btn btn-primary"
-                      style={{ width: '100%' }}
-                      onClick={() => handleRoomCardClick(room)}
+                      className={`option-card ${isPublic ? 'active' : ''}`}
+                      onClick={() => setIsPublic(true)}
                     >
-                      Odaya Gir <ArrowRight size={15} />
+                      <Globe size={20} style={{ color: 'var(--accent)' }} />
+                      <div>
+                        <div>Herkese Açık</div>
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+                          Lobi listesinde görünür
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      className={`option-card ${!isPublic ? 'active' : ''}`}
+                      onClick={() => setIsPublic(false)}
+                    >
+                      <Lock size={20} style={{ color: 'var(--accent)' }} />
+                      <div>
+                        <div>Özel Oda</div>
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+                          Sadece kod veya linkle
+                        </div>
+                      </div>
                     </button>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      </main>
-
-      {showCreate && (
-        <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
-          <div className="modal-card glass-panel" onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ margin: '0 0 16px', fontSize: '1.2rem' }}>Yeni İzleme Odası Oluştur</h2>
-            <form onSubmit={handleCreateRoom} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: 6 }}>
-                  Oda Adı
-                </label>
-                <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: 6 }}>
-                  Görünürlük
-                </label>
-                <div className="sidebar-tabs" style={{ background: 'var(--bg-input)', borderRadius: 14, borderBottom: 'none' }}>
-                  <button
-                    type="button"
-                    className={`sidebar-tab ${isPublic ? 'active' : ''}`}
-                    onClick={() => setIsPublic(true)}
-                  >
-                    <Globe size={15} /> Herkese Açık
-                  </button>
-                  <button
-                    type="button"
-                    className={`sidebar-tab ${!isPublic ? 'active' : ''}`}
-                    onClick={() => setIsPublic(false)}
-                  >
-                    <Lock size={15} /> Sadece Kod/Link
-                  </button>
                 </div>
-              </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: 6 }}>
-                    Kişi Limiti
+                  <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: 8 }}>
+                    Başlangıç Modu
                   </label>
-                  <select className="input" value={maxUsers} onChange={(e) => setMaxUsers(Number(e.target.value))}>
-                    {[2, 3, 4, 6, 8].map((n) => (
-                      <option key={n} value={n}>
-                        {n} Kişi {n === 2 ? '(Önerilen)' : ''}
-                      </option>
+                  <div className="option-cards-3">
+                    {[
+                      { id: 'screen', label: 'Ekran Paylaşımı', Icon: Monitor },
+                      { id: 'youtube', label: 'YouTube', Icon: Youtube },
+                      { id: 'video', label: 'Film / Video', Icon: Film },
+                    ].map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`option-card ${initialMode === id ? 'active' : ''}`}
+                        onClick={() => setInitialMode(id)}
+                      >
+                        <Icon size={18} style={{ color: 'var(--accent)' }} />
+                        <span>{label}</span>
+                      </button>
                     ))}
-                  </select>
+                  </div>
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: 6 }}>
+                  <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: 8 }}>
+                    Kişi Kapasitesi
+                  </label>
+                  <div className="capacity-pills">
+                    {[2, 3, 4, 6, 8].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className={`capacity-pill ${maxUsers === n ? 'active' : ''}`}
+                        onClick={() => setMaxUsers(n)}
+                      >
+                        {n} Kişi
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: 8 }}>
                     Oda Şifresi (İsteğe bağlı)
                   </label>
                   <input
                     className="input"
                     type="password"
-                    placeholder="Boş = şifresiz"
+                    placeholder="Boş bırakırsan şifresiz açılır"
                     value={passcode}
                     onChange={(e) => setPasscode(e.target.value)}
                   />
                 </div>
-              </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.88rem', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={allowGuestControls}
-                  onChange={(e) => setAllowGuestControls(e.target.checked)}
-                />
-                <span>Misafirler de video/ekran kontrol edebilsin</span>
-              </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.92rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={allowGuestControls}
+                    onChange={(e) => setAllowGuestControls(e.target.checked)}
+                  />
+                  <span>Misafirler de video ve ekran paylaşımını kontrol edebilsin</span>
+                </label>
 
-              <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
-                <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowCreate(false)}>
-                  Vazgeç
+                {joinError && (
+                  <div style={{ color: 'var(--danger)', fontSize: '0.88rem', fontWeight: 600 }}>{joinError}</div>
+                )}
+
+                <button type="submit" className="btn btn-primary btn-lg" disabled={creating} style={{ width: '100%' }}>
+                  <Plus size={20} /> {creating ? 'Oda Başlatılıyor...' : 'Odayı Başlat ve Gir'}
                 </button>
-                <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={creating}>
-                  {creating ? 'Oluşturuluyor...' : 'Odayı Başlat'}
-                </button>
+              </form>
+
+              {/* Live Room Preview Card */}
+              <div className="glass-panel" style={{ borderRadius: 24, padding: 22, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--accent)', letterSpacing: 0.8 }}>
+                  CANLI ODA ÖNİZLEMESİ
+                </div>
+                <div className="room-card" style={{ border: '1px solid var(--border-subtle)', background: 'var(--bg-card)' }}>
+                  <div className="room-card-banner">
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, fontSize: '1.08rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {title || `${user.displayName} Odası`}
+                      </div>
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                        {isPublic ? 'Herkese Açık Oda' : 'Özel Kodlu Oda'}
+                      </div>
+                    </div>
+                    <span className="badge badge-accent">1/{maxUsers} Kişi</span>
+                  </div>
+                  <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <img
+                        src={resolveMediaUrl(user.avatarUrl)}
+                        alt={user.displayName}
+                        style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }}
+                      />
+                      <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>{user.displayName} (Yönetici)</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <span className="badge">{modeMeta(initialMode).text}</span>
+                      {passcode && (
+                        <span className="badge">
+                          <Lock size={12} /> Şifreli
+                        </span>
+                      )}
+                      <span className="badge">
+                        <ShieldCheck size={12} /> {allowGuestControls ? 'Ortak Kontrol' : 'Sadece Yönetici'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  Oda açıldığında sana özel <strong>Davet Kodu</strong> ve doğrudan tıklanabilir <strong>Davet Linki</strong> otomatik oluşturulur.
+                </div>
               </div>
-            </form>
-          </div>
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'friends' && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <h1 style={{ margin: 0, fontSize: '1.5rem' }}>Arkadaşlar &amp; İstekler</h1>
+            <div className="glass-panel" style={{ borderRadius: 22, padding: 18 }}>
+              <FriendsPanel
+                socket={socket}
+                onJoinRoomCode={(code) => onJoinRoom(code, '')}
+                onBadgeCount={onBadgeCount}
+              />
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Desktop Right Friends Rail */}
+      <aside className="right-rail">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <h2 style={{ margin: 0, fontSize: '1.08rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Users size={18} style={{ color: 'var(--accent)' }} /> Arkadaşlar
+          </h2>
+          {friendBadgeCount > 0 && <span className="badge badge-live">{friendBadgeCount} İstek</span>}
         </div>
-      )}
+        <FriendsPanel
+          socket={socket}
+          onJoinRoomCode={(code) => onJoinRoom(code, '')}
+          onBadgeCount={onBadgeCount}
+        />
+      </aside>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="mobile-bottom-nav" aria-label="Alt Menü">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeTab === 'home' ? 'active' : ''}`}
+          onClick={() => setActiveTab('home')}
+        >
+          <Home size={20} />
+          <span>Ana Sayfa</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeTab === 'create' ? 'active' : ''}`}
+          onClick={() => setActiveTab('create')}
+        >
+          <Plus size={20} />
+          <span>Oda Aç</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeTab === 'friends' ? 'active' : ''}`}
+          onClick={() => setActiveTab('friends')}
+        >
+          <Users size={20} />
+          <span>Arkadaşlar</span>
+          {friendBadgeCount > 0 && (
+            <span
+              style={{
+                position: 'absolute',
+                top: 4,
+                right: 18,
+                minWidth: 18,
+                height: 18,
+                padding: '0 5px',
+                borderRadius: 999,
+                background: 'var(--danger)',
+                color: '#fff',
+                fontSize: '0.7rem',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {friendBadgeCount}
+            </span>
+          )}
+        </button>
+        <button type="button" className="mobile-nav-btn" onClick={onOpenProfile}>
+          <User size={20} />
+          <span>Profil</span>
+        </button>
+      </nav>
 
       {passcodePromptRoom && (
         <div className="modal-backdrop" onClick={() => setPasscodePromptRoom(null)}>
           <div className="modal-card glass-panel" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 8px' }}>{passcodePromptRoom.title}</h3>
-            <p style={{ margin: '0 0 14px', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+            <p style={{ margin: '0 0 14px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
               Bu odaya girmek için oda şifresini girin.
             </p>
             <form

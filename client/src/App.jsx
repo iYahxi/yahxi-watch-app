@@ -177,10 +177,12 @@ export default function App() {
       ) : (
         <Lobby
           user={user}
+          socket={socket}
           theme={theme}
           onThemeChange={handleThemeChange}
           onOpenFriends={() => setFriendsOpen(true)}
           friendBadgeCount={friendBadgeCount}
+          onBadgeCount={setFriendBadgeCount}
           onOpenProfile={() => setProfileOpen(true)}
           onJoinRoom={joinRoomByCode}
         />
