@@ -93,6 +93,7 @@ router.get('/public', authMiddleware, async (req, res) => {
 
     const rooms = rows
       .map((r) => formatRoomSummary(r, runtime))
+      .filter((r) => r.onlineCount > 0)
       .sort((a, b) => b.onlineCount - a.onlineCount || b.id - a.id);
 
     return res.json({ rooms });
@@ -168,6 +169,7 @@ router.post('/', authMiddleware, async (req, res) => {
     );
 
     const room = formatRoomSummary(createdRow, req.app.locals.runtime);
+    req.app.locals.runtime?.scheduleEmptyRoomCleanup?.(roomId, 60000);
     const origin = `${req.protocol}://${req.get('host')}`;
     return res.status(201).json({
       room,

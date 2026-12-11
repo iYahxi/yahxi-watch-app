@@ -35,6 +35,59 @@ function setupSocket(io) {
   const roomState = new Map();
   /** @type {Map<string, number>} */
   const socketToRoom = new Map();
+  /** @type {Map<number, NodeJS.Timeout>} */
+  const emptyRoomTimers = new Map();
+
+  function cancelEmptyRoomCleanup(roomId) {
+    const id = Number(roomId);
+    const existing = emptyRoomTimers.get(id);
+    if (existing) {
+      clearTimeout(existing);
+      emptyRoomTimers.delete(id);
+    }
+  }
+
+  function scheduleEmptyRoomCleanup(roomId, delayMs = 30000) {
+    const id = Number(roomId);
+    if (!id) return;
+    cancelEmptyRoomCleanup(id);
+    const timer = setTimeout(async () => {
+      emptyRoomTimers.delete(id);
+      const state = roomState.get(id);
+      if (state && state.participants.size > 0) return;
+      roomState.delete(id);
+      try {
+        await dbRun('DELETE FROM rooms WHERE id = ?', [id]);
+      } catch {}
+    }, delayMs);
+    timer.unref?.();
+    emptyRoomTimers.set(id, timer);
+  }
+
+  async function purgeStaleEmptyRooms(minAgeMs = 60000) {
+    try {
+      const rows = await dbAll('SELECT id, created_at FROM rooms');
+      const now = Date.now();
+      for (const row of rows) {
+        const id = Number(row.id);
+        const state = roomState.get(id);
+        if (state && state.participants.size > 0) continue;
+        const raw = String(row.created_at || '');
+        const parsed = Date.parse(raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`);
+        const ageMs = Number.isFinite(parsed) ? now - parsed : minAgeMs;
+        if (ageMs >= minAgeMs) {
+          roomState.delete(id);
+          cancelEmptyRoomCleanup(id);
+          await dbRun('DELETE FROM rooms WHERE id = ?', [id]);
+        }
+      }
+    } catch {}
+  }
+
+  const startupPurge = setTimeout(() => purgeStaleEmptyRooms(60000), 5000);
+  startupPurge.unref?.();
+  const periodicPurge = setInterval(() => purgeStaleEmptyRooms(60000), 120000);
+  periodicPurge.unref?.();
 
   function emitToUser(userId, event, payload) {
     const sockets = onlineUsers.get(Number(userId));
@@ -226,6 +279,7 @@ function setupSocket(io) {
 
     if (state.participants.size === 0) {
       roomState.delete(roomId);
+      scheduleEmptyRoomCleanup(roomId, 30000);
     }
 
     await notifyFriendsPresence(userId);
@@ -327,6 +381,7 @@ function setupSocket(io) {
           isHost,
         };
 
+        cancelEmptyRoomCleanup(roomId);
         state.participants.set(userId, participant);
         socketToRoom.set(socket.id, roomId);
         socket.join(`room:${roomId}`);
@@ -878,6 +933,9 @@ function setupSocket(io) {
     emitToUser,
     getUserPresence,
     syncUserProfile,
+    scheduleEmptyRoomCleanup,
+    cancelEmptyRoomCleanup,
+    purgeStaleEmptyRooms,
   };
 }
 

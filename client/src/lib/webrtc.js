@@ -6,6 +6,14 @@ const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
+function isMobileDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
+    Boolean(typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.())
+  );
+}
+
 export const SCREEN_PRESETS = {
   unlimited: {
     label: 'Sınırsız (Orijinal • Akıcı 60+ FPS)',
@@ -141,7 +149,7 @@ export class WebRTCManager {
     if (!this.audioCtx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (Ctx) {
-        this.audioCtx = new Ctx({ latencyHint: 'interactive' });
+        this.audioCtx = new Ctx({ latencyHint: isMobileDevice() ? 'playback' : 'interactive' });
       }
     }
     if (this.audioCtx?.state === 'suspended') {
@@ -226,7 +234,7 @@ export class WebRTCManager {
   _tuneVideoSdp(sdp, maxBitrateBps) {
     if (!sdp) return sdp;
     const maxKbps = Math.max(1500, Math.round((maxBitrateBps || 12_000_000) / 1000));
-    const startKbps = Math.min(4000, Math.round(maxKbps * 0.5));
+    const startKbps = Math.min(2500, Math.round(maxKbps * 0.4));
     const minKbps = Math.min(1200, Math.round(maxKbps * 0.2));
 
     const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
@@ -286,6 +294,45 @@ export class WebRTCManager {
     return out.join(eol);
   }
 
+  _tuneAudioSdp(sdp) {
+    if (!sdp) return sdp;
+    const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+    const lines = sdp.split(/\r?\n/);
+    const opusPts = new Set();
+    let inAudio = false;
+    for (const line of lines) {
+      if (line.startsWith('m=')) {
+        inAudio = line.startsWith('m=audio ');
+        continue;
+      }
+      if (!inAudio) continue;
+      const m = /^a=rtpmap:(\d+)\s+opus\//i.exec(line);
+      if (m) opusPts.add(m[1]);
+    }
+    if (opusPts.size === 0) return sdp;
+
+    return lines
+      .map((line) => {
+        const fm = /^a=fmtp:(\d+)\s+(.*)$/.exec(line);
+        if (!fm || !opusPts.has(fm[1])) return line;
+        const params = new Map();
+        for (const part of fm[2].split(';')) {
+          const [k, v] = part.split('=');
+          if (k && k.trim()) params.set(k.trim(), (v || '').trim());
+        }
+        params.set('useinbandfec', '1');
+        params.set('stereo', '1');
+        params.set('sprop-stereo', '1');
+        params.set('maxaveragebitrate', '128000');
+        params.delete('usedtx');
+        const joined = Array.from(params.entries())
+          .map(([k, v]) => (v ? `${k}=${v}` : k))
+          .join(';');
+        return `a=fmtp:${fm[1]} ${joined}`;
+      })
+      .join(eol);
+  }
+
   _scheduleNegotiation(peerState) {
     if (peerState.negotiateTimer) clearTimeout(peerState.negotiateTimer);
     peerState.negotiateTimer = setTimeout(async () => {
@@ -299,7 +346,7 @@ export class WebRTCManager {
         const cfg = SCREEN_PRESETS[peerState.requestedPreset || this.screenPreset] || SCREEN_PRESETS.unlimited;
         try {
           const offer = await pc.createOffer();
-          const tunedSdp = this._tuneVideoSdp(offer.sdp, cfg.maxBitrate);
+          const tunedSdp = this._tuneAudioSdp(this._tuneVideoSdp(offer.sdp, cfg.maxBitrate));
           await pc.setLocalDescription({ type: offer.type, sdp: tunedSdp });
         } catch {
           await pc.setLocalDescription();
@@ -373,16 +420,6 @@ export class WebRTCManager {
 
       if (isScreen) {
         if (event.track.kind === 'video') {
-          try {
-            if (event.receiver) {
-              if ('playoutDelayHint' in event.receiver) {
-                event.receiver.playoutDelayHint = 0.04;
-              }
-              if ('jitterBufferTarget' in event.receiver) {
-                event.receiver.jitterBufferTarget = 40;
-              }
-            }
-          } catch {}
           peerState.remoteScreenStream = stream;
           event.track.onended = () => {
             if (peerState.remoteScreenStream?.id === stream.id) {
@@ -490,7 +527,7 @@ export class WebRTCManager {
           const cfg = SCREEN_PRESETS[peer.requestedPreset || this.screenPreset] || SCREEN_PRESETS.unlimited;
           try {
             const answer = await pc.createAnswer();
-            const tunedSdp = this._tuneVideoSdp(answer.sdp, cfg.maxBitrate);
+            const tunedSdp = this._tuneAudioSdp(this._tuneVideoSdp(answer.sdp, cfg.maxBitrate));
             await pc.setLocalDescription({ type: answer.type, sdp: tunedSdp });
           } catch {
             await pc.setLocalDescription();
@@ -526,21 +563,37 @@ export class WebRTCManager {
 
     let gainNode = null;
     let analyser = null;
-    const ctx = this._ensureAudioContext();
+    // Mobile (Android WebView/Chrome): Web Audio output of remote WebRTC streams
+    // causes choppy/crackling sound. Play directly via the <audio> element instead
+    // and only use Web Audio for voice-activity analysis (silent sink).
+    const mobile = isMobileDevice();
+    const useWebAudioOutput = !mobile;
+    const needsAnalyser = kind === 'voice';
 
-    if (ctx) {
-      try {
-        // Mute element output so Web Audio GainNode drives volume (0%..200% boost!)
-        audioEl.muted = true;
-        const source = ctx.createMediaStreamSource(stream);
-        gainNode = ctx.createGain();
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-        analyser.connect(gainNode);
-        gainNode.connect(ctx.destination);
-      } catch {
-        audioEl.muted = false;
+    if (useWebAudioOutput || needsAnalyser) {
+      const ctx = this._ensureAudioContext();
+      if (ctx) {
+        try {
+          const source = ctx.createMediaStreamSource(stream);
+          analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          if (useWebAudioOutput) {
+            // Desktop: GainNode drives volume (0%..200% boost)
+            audioEl.muted = true;
+            gainNode = ctx.createGain();
+            analyser.connect(gainNode);
+            gainNode.connect(ctx.destination);
+          } else {
+            const silentSink = ctx.createGain();
+            silentSink.gain.value = 0;
+            analyser.connect(silentSink);
+            silentSink.connect(ctx.destination);
+          }
+        } catch {
+          gainNode = null;
+          audioEl.muted = false;
+        }
       }
     }
 
@@ -859,6 +912,19 @@ export class WebRTCManager {
     for (const track of stream.getTracks()) {
       const sender = peerState.pc.addTrack(track, stream);
       senders.push(sender);
+
+      if (track.kind === 'audio') {
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) {
+            params.encodings = [{}];
+          }
+          params.encodings[0].priority = 'high';
+          params.encodings[0].networkPriority = 'high';
+          if (kind === 'screen') params.encodings[0].maxBitrate = 160_000;
+          await sender.setParameters(params);
+        } catch {}
+      }
     }
 
     if (kind === 'screen') {

@@ -874,6 +874,65 @@ html[data-theme='pink'] .hero-banner-scrim {
   background: #000 !important;
 }
 
+.stage-corner-controls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 12;
+  display: flex;
+  gap: 8px;
+}
+
+.stage-corner-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(7, 11, 22, 0.72);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-size: 0.82rem;
+  font-weight: 700;
+  opacity: 0.88;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.15s ease, background-color 0.15s ease;
+}
+
+.stage-corner-btn:hover {
+  opacity: 1;
+  transform: translateY(-1px);
+  background: rgba(7, 11, 22, 0.9);
+}
+
+.stage-corner-btn.icon-only {
+  width: 38px;
+  padding: 0;
+}
+
+@media (max-width: 600px) {
+  .stage-corner-controls {
+    top: 8px;
+    right: 8px;
+    gap: 6px;
+  }
+
+  .stage-corner-btn {
+    min-height: 34px;
+    padding: 0 11px;
+    font-size: 0.76rem;
+  }
+
+  .stage-corner-btn.icon-only {
+    width: 34px;
+    padding: 0;
+  }
+}
+
 .fs-hud-toggle-pill {
   position: absolute;
   top: calc(12px + env(safe-area-inset-top));

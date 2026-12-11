@@ -529,22 +529,6 @@ export default function StagePlayer({
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <button
             type="button"
-            className="btn btn-secondary btn-icon"
-            onClick={togglePip}
-            title="Pencere İçinde Pencere (PiP)"
-          >
-            <PictureInPicture2 size={17} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-icon"
-            onClick={toggleFullscreen}
-            title="Tam Ekran"
-          >
-            <Maximize2 size={17} />
-          </button>
-          <button
-            type="button"
             className="btn btn-secondary btn-icon hide-mobile"
             onClick={onToggleTheaterMode}
             title={theaterMode ? 'Paneli Göster' : 'Sinema Modu'}
@@ -919,6 +903,37 @@ export default function StagePlayer({
             </div>
           ))}
         </div>
+
+        {/* On-video corner controls: Fullscreen + PiP */}
+        {!isFullscreen && (
+          <div className="stage-corner-controls">
+            {mediaState.mode !== 'youtube' && (
+              <button
+                type="button"
+                className="stage-corner-btn icon-only"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  togglePip();
+                }}
+                title="Pencere İçinde Pencere (PiP)"
+              >
+                <PictureInPicture2 size={17} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="stage-corner-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleFullscreen();
+              }}
+              title="Tam Ekran"
+            >
+              <Maximize2 size={17} />
+              <span>Tam Ekran</span>
+            </button>
+          </div>
+        )}
 
         {/* Fullscreen Tap-to-Show Interactive Controls Overlay */}
         {isFullscreen && (
