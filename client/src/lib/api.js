@@ -1,4 +1,13 @@
+export function isServedFromRemoteHost() {
+  return (
+    typeof window !== 'undefined' &&
+    /^https?:$/i.test(window.location.protocol) &&
+    !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)
+  );
+}
+
 export function getServerBaseUrl() {
+  if (isServedFromRemoteHost()) return '';
   const custom = typeof window !== 'undefined' ? localStorage.getItem('yahxi_server_url') : '';
   if (custom) return custom.replace(/\/+$/, '');
   if (import.meta.env.VITE_SERVER_URL) return String(import.meta.env.VITE_SERVER_URL).replace(/\/+$/, '');

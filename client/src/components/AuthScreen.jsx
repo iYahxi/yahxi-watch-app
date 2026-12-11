@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LogIn, UserPlus, Tv, Server } from 'lucide-react';
-import { apiFetch, setToken, getServerBaseUrl } from '../lib/api';
+import { apiFetch, setToken, getServerBaseUrl, isServedFromRemoteHost } from '../lib/api';
 import ThemeSwitcher from './ThemeSwitcher';
 
 export default function AuthScreen({ theme, onThemeChange, onAuthenticated, pendingRoomCode }) {
@@ -8,7 +8,7 @@ export default function AuthScreen({ theme, onThemeChange, onAuthenticated, pend
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
-  const hasBakedServer = Boolean(import.meta.env.VITE_SERVER_URL);
+  const hasBakedServer = Boolean(import.meta.env.VITE_SERVER_URL) || isServedFromRemoteHost();
   const isNative = typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
   const [serverUrl, setServerUrl] = useState(() => getServerBaseUrl());
   const [showServerBox, setShowServerBox] = useState(() =>
