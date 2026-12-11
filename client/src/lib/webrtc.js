@@ -8,18 +8,19 @@ const DEFAULT_ICE_SERVERS = [
 
 export const SCREEN_PRESETS = {
   unlimited: {
-    label: 'Sınırsız (Orijinal / Kısıtlamasız)',
-    width: 3840,
-    height: 2160,
-    frameRate: 240,
-    maxBitrate: 14_000_000,
+    label: 'Sınırsız (Orijinal • Akıcı 60+ FPS)',
+    width: null,
+    height: null,
+    frameRate: 60,
+    maxFrameRate: 144,
+    maxBitrate: 12_000_000,
   },
   '4k60': {
     label: '4K • 60 FPS',
     width: 3840,
     height: 2160,
     frameRate: 60,
-    maxBitrate: 18_000_000,
+    maxBitrate: 16_000_000,
   },
   '1080p120': {
     label: '1080p • 120 FPS',
@@ -33,10 +34,10 @@ export const SCREEN_PRESETS = {
     width: 1920,
     height: 1080,
     frameRate: 60,
-    maxBitrate: 8_000_000,
+    maxBitrate: 7_500_000,
   },
   '720p60': {
-    label: '720p • 60 FPS (Düşük Bant)',
+    label: '720p • 60 FPS (Mobil Akıcı)',
     width: 1280,
     height: 720,
     frameRate: 60,
@@ -182,6 +183,109 @@ export class WebRTCManager {
     }
   }
 
+  _preferHardwareVideoCodecs(pc) {
+    try {
+      const capabilities =
+        RTCRtpSender.getCapabilities?.('video') || RTCRtpReceiver.getCapabilities?.('video');
+      const codecs = capabilities?.codecs;
+      if (!codecs || codecs.length === 0 || !pc.getTransceivers) return;
+
+      const auxMimes = new Set(['video/rtx', 'video/red', 'video/ulpfec', 'video/flexfec-03']);
+      const primary = [];
+      const auxiliary = [];
+      for (const c of codecs) {
+        const mime = (c.mimeType || '').toLowerCase();
+        if (auxMimes.has(mime)) auxiliary.push(c);
+        else primary.push(c);
+      }
+
+      const rank = (c) => {
+        const mime = (c.mimeType || '').toLowerCase();
+        const fmtp = (c.sdpFmtpLine || '').toLowerCase();
+        if (mime === 'video/h264' && fmtp.includes('packetization-mode=1')) return 0;
+        if (mime === 'video/h264') return 1;
+        if (mime === 'video/vp8') return 2;
+        if (mime === 'video/vp9') return 3;
+        return 4;
+      };
+
+      primary.sort((a, b) => rank(a) - rank(b));
+      const ordered = [...primary, ...auxiliary];
+
+      for (const transceiver of pc.getTransceivers()) {
+        const kind = transceiver.sender?.track?.kind || transceiver.receiver?.track?.kind;
+        if (kind === 'video' && transceiver.setCodecPreferences) {
+          try {
+            transceiver.setCodecPreferences(ordered);
+          } catch {}
+        }
+      }
+    } catch {}
+  }
+
+  _tuneVideoSdp(sdp, maxBitrateBps) {
+    if (!sdp) return sdp;
+    const maxKbps = Math.max(1500, Math.round((maxBitrateBps || 12_000_000) / 1000));
+    const startKbps = Math.min(4000, Math.round(maxKbps * 0.5));
+    const minKbps = Math.min(1200, Math.round(maxKbps * 0.2));
+
+    const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+    const lines = sdp.split(/\r?\n/);
+
+    // Collect primary video codec payload types (h264/vp8/vp9/av1)
+    const videoPts = new Set();
+    let inVideoScan = false;
+    for (const line of lines) {
+      if (line.startsWith('m=')) {
+        inVideoScan = line.startsWith('m=video ');
+        continue;
+      }
+      if (!inVideoScan) continue;
+      const m = /^a=rtpmap:(\d+)\s+(H264|VP8|VP9|AV1)\//i.exec(line);
+      if (m) videoPts.add(m[1]);
+    }
+
+    const out = [];
+    let inVideo = false;
+    let addedBandwidth = false;
+
+    for (const line of lines) {
+      if (line.startsWith('m=')) {
+        inVideo = line.startsWith('m=video ');
+        addedBandwidth = false;
+        out.push(line);
+        continue;
+      }
+
+      if (inVideo) {
+        if (line.startsWith('b=AS:') || line.startsWith('b=TIAS:')) {
+          continue;
+        }
+        if (line.startsWith('c=IN ') && !addedBandwidth) {
+          out.push(line);
+          out.push(`b=AS:${maxKbps}`);
+          addedBandwidth = true;
+          continue;
+        }
+        const fmtpMatch = /^a=fmtp:(\d+)\s+(.+)$/.exec(line);
+        if (
+          fmtpMatch &&
+          videoPts.has(fmtpMatch[1]) &&
+          !line.includes('x-google-start-bitrate')
+        ) {
+          out.push(
+            `${line};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps};x-google-max-bitrate=${maxKbps}`
+          );
+          continue;
+        }
+      }
+
+      out.push(line);
+    }
+
+    return out.join(eol);
+  }
+
   _scheduleNegotiation(peerState) {
     if (peerState.negotiateTimer) clearTimeout(peerState.negotiateTimer);
     peerState.negotiateTimer = setTimeout(async () => {
@@ -190,8 +294,16 @@ export class WebRTCManager {
       if (peerState.makingOffer || pc.signalingState !== 'stable') return;
       try {
         peerState.makingOffer = true;
+        this._preferHardwareVideoCodecs(pc);
         this._sendStreamMetadata(remoteUserId);
-        await pc.setLocalDescription();
+        const cfg = SCREEN_PRESETS[peerState.requestedPreset || this.screenPreset] || SCREEN_PRESETS.unlimited;
+        try {
+          const offer = await pc.createOffer();
+          const tunedSdp = this._tuneVideoSdp(offer.sdp, cfg.maxBitrate);
+          await pc.setLocalDescription({ type: offer.type, sdp: tunedSdp });
+        } catch {
+          await pc.setLocalDescription();
+        }
         this.socket.emit('webrtc:signal', {
           toUserId: remoteUserId,
           data: { description: pc.localDescription },
@@ -231,6 +343,7 @@ export class WebRTCManager {
       audioGains: new Map(), // streamId -> { gainNode, analyser, audioEl, kind }
       userVolume: 1,
       localMuted: false,
+      requestedPreset: null,
       remoteScreenStream: null,
       remoteScreenAudioStream: null,
     };
@@ -260,6 +373,16 @@ export class WebRTCManager {
 
       if (isScreen) {
         if (event.track.kind === 'video') {
+          try {
+            if (event.receiver) {
+              if ('playoutDelayHint' in event.receiver) {
+                event.receiver.playoutDelayHint = 0.04;
+              }
+              if ('jitterBufferTarget' in event.receiver) {
+                event.receiver.jitterBufferTarget = 40;
+              }
+            }
+          } catch {}
           peerState.remoteScreenStream = stream;
           event.track.onended = () => {
             if (peerState.remoteScreenStream?.id === stream.id) {
@@ -281,7 +404,9 @@ export class WebRTCManager {
 
     pc.oniceconnectionstatechange = () => {
       this._emitConnectionSummary();
-      if (pc.iceConnectionState === 'failed') {
+      if (pc.iceConnectionState === 'connected' && this.localScreenStream) {
+        this._applySenderPreset(peerState, peerState.requestedPreset || this.screenPreset);
+      } else if (pc.iceConnectionState === 'failed') {
         pc.restartIce?.();
         this._scheduleNegotiation(peerState);
       }
@@ -289,6 +414,9 @@ export class WebRTCManager {
 
     pc.onconnectionstatechange = () => {
       this._emitConnectionSummary();
+      if (pc.connectionState === 'connected' && this.localScreenStream) {
+        this._applySenderPreset(peerState, peerState.requestedPreset || this.screenPreset);
+      }
     };
 
     // Attach existing local tracks if any
@@ -357,12 +485,24 @@ export class WebRTCManager {
         peer.isSettingRemoteAnswerPending = false;
 
         if (data.description.type === 'offer') {
+          this._preferHardwareVideoCodecs(pc);
           this._sendStreamMetadata(rid);
-          await pc.setLocalDescription();
+          const cfg = SCREEN_PRESETS[peer.requestedPreset || this.screenPreset] || SCREEN_PRESETS.unlimited;
+          try {
+            const answer = await pc.createAnswer();
+            const tunedSdp = this._tuneVideoSdp(answer.sdp, cfg.maxBitrate);
+            await pc.setLocalDescription({ type: answer.type, sdp: tunedSdp });
+          } catch {
+            await pc.setLocalDescription();
+          }
           this.socket.emit('webrtc:signal', {
             toUserId: rid,
             data: { description: pc.localDescription },
           });
+        }
+
+        if (this.localScreenStream) {
+          this._applySenderPreset(peer, peer.requestedPreset || this.screenPreset);
         }
       } else if (data.candidate) {
         try {
@@ -561,6 +701,19 @@ export class WebRTCManager {
     this._updateDuckingState();
   }
 
+  _buildVideoConstraints(cfg) {
+    if (!cfg || (!cfg.width && !cfg.height)) {
+      return {
+        frameRate: { ideal: cfg?.frameRate || 60, max: cfg?.maxFrameRate || 144 },
+      };
+    }
+    return {
+      width: { ideal: cfg.width, max: cfg.width },
+      height: { ideal: cfg.height, max: cfg.height },
+      frameRate: { ideal: cfg.frameRate, max: cfg.frameRate },
+    };
+  }
+
   async startScreenShare({ preset = 'unlimited', includeAudio = true, contentHint = 'motion' } = {}) {
     this.stopScreenShare();
     this.screenPreset = preset;
@@ -568,11 +721,7 @@ export class WebRTCManager {
     const cfg = SCREEN_PRESETS[preset] || SCREEN_PRESETS.unlimited;
 
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        width: { ideal: cfg.width },
-        height: { ideal: cfg.height },
-        frameRate: { ideal: cfg.frameRate },
-      },
+      video: this._buildVideoConstraints(cfg),
       audio: includeAudio
         ? {
             echoCancellation: false,
@@ -630,11 +779,7 @@ export class WebRTCManager {
     const [videoTrack] = this.localScreenStream.getVideoTracks();
     if (videoTrack) {
       try {
-        await videoTrack.applyConstraints({
-          width: { ideal: cfg.width },
-          height: { ideal: cfg.height },
-          frameRate: { ideal: cfg.frameRate },
-        });
+        await videoTrack.applyConstraints(this._buildVideoConstraints(cfg));
       } catch {}
     }
 
@@ -659,7 +804,9 @@ export class WebRTCManager {
   }
 
   async _applySenderPreset(peerState, preset) {
-    const cfg = SCREEN_PRESETS[preset] || SCREEN_PRESETS.unlimited;
+    const chosenPreset = preset || this.screenPreset || 'unlimited';
+    peerState.requestedPreset = chosenPreset;
+    const cfg = SCREEN_PRESETS[chosenPreset] || SCREEN_PRESETS.unlimited;
     const videoTrack = this.localScreenStream?.getVideoTracks()?.[0];
     const nativeHeight = videoTrack?.getSettings?.()?.height || 1080;
 
@@ -672,7 +819,9 @@ export class WebRTCManager {
           params.encodings = [{}];
         }
         params.encodings[0].maxBitrate = cfg.maxBitrate;
-        if (preset === 'unlimited') {
+        params.encodings[0].priority = 'high';
+        params.encodings[0].networkPriority = 'high';
+        if (chosenPreset === 'unlimited' || !cfg.height) {
           params.encodings[0].scaleResolutionDownBy = 1;
           delete params.encodings[0].maxFramerate;
         } else {
@@ -687,6 +836,7 @@ export class WebRTCManager {
   stopScreenShare() {
     if (!this.localScreenStream) return;
     for (const peer of this.peers.values()) {
+      peer.requestedPreset = null;
       for (const sender of peer.screenSenders) {
         try {
           peer.pc.removeTrack(sender);
@@ -702,26 +852,18 @@ export class WebRTCManager {
     this.localScreenStream = null;
   }
 
-  async _addStreamToPeer(peerState, stream, kind, maxBitrate = 25_000_000) {
+  async _addStreamToPeer(peerState, stream, kind, maxBitrate = 12_000_000) {
     this._sendStreamMetadata(peerState.remoteUserId);
     const senders = kind === 'screen' ? peerState.screenSenders : peerState.voiceSenders;
 
     for (const track of stream.getTracks()) {
       const sender = peerState.pc.addTrack(track, stream);
       senders.push(sender);
+    }
 
-      if (kind === 'screen' && track.kind === 'video') {
-        try {
-          const params = sender.getParameters();
-          params.degradationPreference = 'maintain-framerate';
-          if (!params.encodings || params.encodings.length === 0) {
-            params.encodings = [{}];
-          }
-          params.encodings[0].maxBitrate = maxBitrate;
-          params.encodings[0].networkPriority = 'high';
-          await sender.setParameters(params);
-        } catch {}
-      }
+    if (kind === 'screen') {
+      this._preferHardwareVideoCodecs(peerState.pc);
+      await this._applySenderPreset(peerState, peerState.requestedPreset || this.screenPreset);
     }
   }
 
@@ -770,6 +912,15 @@ export class WebRTCManager {
         let width = null;
         let height = null;
         let mbps = null;
+        let codec = null;
+        let limitation = null;
+        const codecsMap = new Map();
+
+        stats.forEach((report) => {
+          if (report.type === 'codec' && report.mimeType) {
+            codecsMap.set(report.id, report.mimeType.replace(/^video\//i, '').toUpperCase());
+          }
+        });
 
         stats.forEach((report) => {
           if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.currentRoundTripTime != null) {
@@ -780,6 +931,10 @@ export class WebRTCManager {
             fps = report.framesPerSecond ? Math.round(report.framesPerSecond) : fps;
             width = report.frameWidth || width;
             height = report.frameHeight || height;
+            codec = (report.codecId && codecsMap.get(report.codecId)) || codec;
+            if (report.qualityLimitationReason && report.qualityLimitationReason !== 'none') {
+              limitation = report.qualityLimitationReason;
+            }
             const prev = this.prevBytesSent.get(peer.remoteUserId);
             if (prev && report.bytesSent != null) {
               const dt = (report.timestamp - prev.ts) / 1000;
@@ -794,6 +949,7 @@ export class WebRTCManager {
             fps = report.framesPerSecond ? Math.round(report.framesPerSecond) : fps;
             width = report.frameWidth || width;
             height = report.frameHeight || height;
+            codec = (report.codecId && codecsMap.get(report.codecId)) || codec;
             const prev = this.prevBytesRecv.get(peer.remoteUserId);
             if (prev && report.bytesReceived != null) {
               const dt = (report.timestamp - prev.ts) / 1000;
@@ -806,7 +962,7 @@ export class WebRTCManager {
         });
 
         if (fps || width || rttMs != null || mbps != null) {
-          bestStats = { fps, width, height, rttMs, mbps };
+          bestStats = { fps, width, height, rttMs, mbps, codec, limitation };
           break;
         }
       } catch {}

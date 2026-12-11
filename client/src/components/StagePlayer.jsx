@@ -762,6 +762,13 @@ export default function StagePlayer({
             {stats?.fps != null && <span className="badge">{stats.fps} FPS</span>}
             {stats?.rttMs != null && <span className="badge">{stats.rttMs} ms gecikme</span>}
             {stats?.mbps != null && <span className="badge">{stats.mbps} Mbps</span>}
+            {stats?.codec && <span className="badge">{stats.codec}</span>}
+            {stats?.limitation === 'cpu' && (
+              <span className="badge" style={{ background: 'rgba(239,68,68,0.85)' }}>CPU Sınırı</span>
+            )}
+            {stats?.limitation === 'bandwidth' && (
+              <span className="badge" style={{ background: 'rgba(245,158,11,0.85)' }}>Ağ Sınırı</span>
+            )}
           </div>
         )}
 

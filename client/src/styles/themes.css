@@ -849,6 +849,7 @@ html[data-theme='pink'] .hero-banner-scrim {
   height: 100%;
   object-fit: contain;
   background: #000;
+  transform: translateZ(0);
 }
 
 .stage-video.fit-cover {
