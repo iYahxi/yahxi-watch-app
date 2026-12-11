@@ -79,6 +79,7 @@ export default function StagePlayer({
   const baseVideoVolRef = useRef(1);
   const videoDuckedRef = useRef(false);
   const hudHideTimerRef = useRef(null);
+  const enteredNativeFsRef = useRef(false);
 
   const [ytInput, setYtInput] = useState('');
   const [videoUrlInput, setVideoUrlInput] = useState('');
@@ -388,25 +389,56 @@ export default function StagePlayer({
   useEffect(() => {
     const onFsChange = () => {
       const nativeFs = Boolean(document.fullscreenElement);
-      setIsFullscreen(nativeFs || pseudoFullscreen);
-      if (!nativeFs && !pseudoFullscreen) {
+      if (nativeFs) {
+        enteredNativeFsRef.current = true;
+        setIsFullscreen(true);
+      } else if (enteredNativeFsRef.current) {
+        enteredNativeFsRef.current = false;
+        setPseudoFullscreen(false);
+        setIsFullscreen(false);
         setHudVisible(false);
+        clearTimeout(hudHideTimerRef.current);
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, [pseudoFullscreen]);
+  }, []);
 
   useEffect(() => {
-    setIsFullscreen(Boolean(document.fullscreenElement) || pseudoFullscreen);
-  }, [pseudoFullscreen]);
+    document.body.style.overflow = isFullscreen ? 'hidden' : '';
+    if (!isFullscreen) {
+      return () => {
+        document.body.style.overflow = '';
+      };
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        enteredNativeFsRef.current = false;
+        setPseudoFullscreen(false);
+        setIsFullscreen(false);
+        setHudVisible(false);
+        clearTimeout(hudHideTimerRef.current);
+        if (document.fullscreenElement) {
+          document.exitFullscreen?.().catch(() => {});
+        }
+        try {
+          window.screen?.orientation?.unlock?.();
+        } catch {}
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullscreen]);
 
   function showHudTemporarily() {
     setHudVisible(true);
     clearTimeout(hudHideTimerRef.current);
     hudHideTimerRef.current = setTimeout(() => {
       setHudVisible(false);
-    }, 4200);
+    }, 6500);
   }
 
   function handleStageTap(e) {
@@ -423,16 +455,18 @@ export default function StagePlayer({
     }
   }
 
-  async function toggleFullscreen() {
+  function toggleFullscreen() {
     const el = stageContainerRef.current;
     if (!el) return;
 
-    if (document.fullscreenElement || pseudoFullscreen) {
+    if (isFullscreen || document.fullscreenElement || pseudoFullscreen) {
+      enteredNativeFsRef.current = false;
       setPseudoFullscreen(false);
+      setIsFullscreen(false);
       setHudVisible(false);
       clearTimeout(hudHideTimerRef.current);
       if (document.fullscreenElement) {
-        await document.exitFullscreen().catch(() => {});
+        document.exitFullscreen().catch(() => {});
       }
       try {
         window.screen?.orientation?.unlock?.();
@@ -440,19 +474,23 @@ export default function StagePlayer({
       return;
     }
 
-    try {
-      if (el.requestFullscreen) {
-        await el.requestFullscreen();
-      } else {
-        setPseudoFullscreen(true);
-      }
-    } catch {
-      setPseudoFullscreen(true);
+    setPseudoFullscreen(true);
+    setIsFullscreen(true);
+    showHudTemporarily();
+
+    enteredNativeFsRef.current = false;
+    if (el.requestFullscreen) {
+      Promise.resolve(el.requestFullscreen())
+        .then(() => {
+          if (document.fullscreenElement) {
+            enteredNativeFsRef.current = true;
+          }
+        })
+        .catch(() => {});
     }
     try {
-      await window.screen?.orientation?.lock?.('landscape');
+      window.screen?.orientation?.lock?.('landscape')?.catch?.(() => {});
     } catch {}
-    showHudTemporarily();
   }
 
   function togglePip() {
@@ -671,10 +709,10 @@ export default function StagePlayer({
 
       {mediaState.mode === 'video' && (
         <div className="glass-panel" style={{ borderRadius: 18, padding: '10px 14px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          <form onSubmit={handlePlayDirectUrl} style={{ display: 'flex', gap: 8, flex: 1, minWidth: 0 }}>
+          <form onSubmit={handlePlayDirectUrl} style={{ display: 'flex', gap: 8, flex: '1 1 260px', minWidth: 0, width: '100%' }}>
             <input
               className="input"
-              style={{ flex: 1, minWidth: 140, minHeight: 44 }}
+              style={{ flex: '1 1 0%', minWidth: 0, minHeight: 44 }}
               placeholder="Doğrudan MP4/WebM linki yapıştır..."
               value={videoUrlInput}
               onChange={(e) => setVideoUrlInput(e.target.value)}
@@ -685,7 +723,7 @@ export default function StagePlayer({
             </button>
           </form>
 
-          <label className="btn btn-secondary" style={{ minHeight: 44, cursor: canControl ? 'pointer' : 'not-allowed', opacity: canControl ? 1 : 0.5 }}>
+          <label className="btn btn-secondary" style={{ minHeight: 44, cursor: canControl ? 'pointer' : 'not-allowed', opacity: canControl ? 1 : 0.5, whiteSpace: 'normal', textAlign: 'center' }}>
             <Upload size={16} /> Cihazdan Film Seç (P2P Yayınla)
             <input type="file" accept="video/*" hidden disabled={!canControl} onChange={handleLocalMoviePick} />
           </label>
@@ -942,7 +980,7 @@ export default function StagePlayer({
                     step={0.05}
                     value={deafened ? 0 : masterVolume}
                     onChange={(e) => onMasterVolumeChange?.(Number(e.target.value))}
-                    style={{ width: 96 }}
+                    style={{ width: 88, minWidth: 68 }}
                   />
                   <button
                     type="button"

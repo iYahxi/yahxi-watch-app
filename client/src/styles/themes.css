@@ -636,20 +636,30 @@ html[data-theme='pink'] .hero-banner-scrim {
 /* Create Room Studio */
 .create-studio-grid {
   display: grid;
-  grid-template-columns: 1.25fr 0.75fr;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
   gap: 20px;
   align-items: start;
 }
 
+.create-studio-grid > * {
+  min-width: 0;
+}
+
+@media (max-width: 1440px) {
+  .create-studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .option-cards-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
 .option-cards-3 {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -675,7 +685,7 @@ html[data-theme='pink'] .hero-banner-scrim {
 
 .capacity-pills {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -845,16 +855,22 @@ html[data-theme='pink'] .hero-banner-scrim {
   object-fit: cover;
 }
 
-.stage-viewport.pseudo-fullscreen {
+.stage-viewport.pseudo-fullscreen,
+.stage-viewport:fullscreen {
   position: fixed !important;
   inset: 0 !important;
   z-index: 9990 !important;
   width: 100vw !important;
   height: 100dvh !important;
+  min-height: 100dvh !important;
   max-height: none !important;
   aspect-ratio: auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
   border-radius: 0 !important;
   border: none !important;
+  background: #000 !important;
 }
 
 .fs-hud-toggle-pill {
@@ -1284,16 +1300,33 @@ html[data-theme='pink'] .chat-system-banner.leave {
     gap: 10px;
   }
 
-  .stage-viewport {
+  .stage-viewport:not(.pseudo-fullscreen):not(:fullscreen) {
     width: 100%;
     aspect-ratio: 16 / 9;
     flex: none;
-    min-height: 220px;
-    display: block;
+    min-height: 240px;
+    display: flex;
+  }
+
+  .stage-empty {
+    padding: 10px;
   }
 
   .stage-empty-card {
-    padding: 16px;
+    padding: 12px 14px;
+    gap: 6px;
+    border-radius: 16px;
+  }
+
+  .stage-empty-card svg {
+    max-width: 28px;
+    max-height: 28px;
+  }
+
+  .stage-empty-card .btn-lg {
+    min-height: 40px;
+    padding: 0 14px;
+    font-size: 0.88rem;
   }
 
   .room-sidebar {
@@ -1319,6 +1352,36 @@ html[data-theme='pink'] .chat-system-banner.leave {
     min-width: 44px;
     width: 44px;
     height: 44px;
+  }
+
+  .fs-hud-bar {
+    left: 8px;
+    right: 8px;
+    padding: 8px 10px;
+    gap: 6px;
+    border-radius: 14px;
+  }
+
+  .fs-hud-group {
+    gap: 6px;
+  }
+
+  .fs-hud-bar .btn {
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 0.8rem;
+  }
+
+  .fs-hud-bar .btn-icon {
+    min-width: 34px;
+    width: 34px;
+    height: 34px;
+  }
+
+  .fs-hud-bar select.input {
+    max-width: 175px;
+    min-height: 36px;
+    font-size: 0.78rem;
   }
 
   .auth-hero {
