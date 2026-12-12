@@ -82,7 +82,7 @@ export default function RoomView({
   const [localScreenStream, setLocalScreenStream] = useState(null);
   const [remoteScreen, setRemoteScreen] = useState(null);
   const [stats, setStats] = useState(null);
-  const [screenPreset, setScreenPreset] = useState('unlimited');
+  const [screenPreset, setScreenPreset] = useState('source@unlimited');
   const [includeSystemAudio, setIncludeSystemAudio] = useState(true);
   const [contentHint, setContentHint] = useState('motion');
 
@@ -92,7 +92,7 @@ export default function RoomView({
   );
   const [isDucking, setIsDucking] = useState(false);
   const [p2pState, setP2pState] = useState('idle');
-  const [viewerQuality, setViewerQuality] = useState('unlimited');
+  const [viewerQuality, setViewerQuality] = useState('source@unlimited');
   const [uiSounds, setUiSounds] = useState(() => isUiSoundsEnabled());
   const [unreadChat, setUnreadChat] = useState(0);
   const [peerVolumes, setPeerVolumes] = useState({});

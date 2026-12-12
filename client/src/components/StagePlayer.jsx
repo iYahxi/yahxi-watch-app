@@ -24,7 +24,12 @@ import {
   Scaling,
   SlidersHorizontal,
 } from 'lucide-react';
-import { SCREEN_PRESETS } from '../lib/webrtc';
+import {
+  RESOLUTION_OPTIONS,
+  FPS_OPTIONS,
+  parseQualityKey,
+  formatQualityKey,
+} from '../lib/webrtc';
 import { resolveMediaUrl } from '../lib/api';
 
 export function extractYouTubeId(input) {
@@ -67,7 +72,7 @@ export default function StagePlayer({
   onToggleDeafen,
   masterVolume = 1,
   onMasterVolumeChange,
-  viewerQuality = 'unlimited',
+  viewerQuality = 'source@unlimited',
   onViewerQualityChange,
   onSharerQualityChange,
 }) {
@@ -600,6 +605,23 @@ export default function StagePlayer({
     }
   }
 
+  const activeQualityKey = localScreenStream || !remoteScreen ? screenPreset : viewerQuality;
+  const activeQuality = parseQualityKey(activeQualityKey);
+
+  function handleQualityPartChange(part, value) {
+    const nextRes = part === 'resolution' ? value : activeQuality.resolution;
+    const nextFps = part === 'fps' ? value : activeQuality.fps;
+    const nextKey = formatQualityKey(nextRes, nextFps);
+    if (localScreenStream) {
+      onScreenPresetChange(nextKey);
+      onSharerQualityChange?.(nextKey);
+    } else if (remoteScreen) {
+      onViewerQualityChange?.(nextKey);
+    } else {
+      onScreenPresetChange(nextKey);
+    }
+  }
+
   return (
     <div className="stage-column">
       {/* Unified Stage Header Bar */}
@@ -673,38 +695,35 @@ export default function StagePlayer({
       {/* Expandable Screen Quality & Options Drawer */}
       {mediaState.mode === 'screen' && showStreamOptions && (
         <div className="glass-panel room-settings-tray">
-          {localScreenStream || !remoteScreen ? (
-            <select
-              className="input"
-              style={{ width: 'auto', minHeight: 40, padding: '6px 12px', fontSize: '0.86rem' }}
-              value={screenPreset}
-              onChange={(e) => {
-                onScreenPresetChange(e.target.value);
-                if (localScreenStream) onSharerQualityChange?.(e.target.value);
-              }}
-              title="Yayın Çözünürlüğü ve FPS"
-            >
-              {Object.entries(SCREEN_PRESETS).map(([key, cfg]) => (
-                <option key={key} value={key}>
-                  Yayın: {cfg.label}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <select
-              className="input"
-              style={{ width: 'auto', minHeight: 40, padding: '6px 12px', fontSize: '0.86rem' }}
-              value={viewerQuality}
-              onChange={(e) => onViewerQualityChange?.(e.target.value)}
-              title="İzlediğin yayının çözünürlük ve FPS'ini canlı değiştir"
-            >
-              {Object.entries(SCREEN_PRESETS).map(([key, cfg]) => (
-                <option key={key} value={key}>
-                  İzleme: {cfg.label}
-                </option>
-              ))}
-            </select>
-          )}
+          <select
+            className="input"
+            style={{ width: 'auto', minHeight: 40, padding: '6px 12px', fontSize: '0.86rem' }}
+            value={activeQuality.resolution}
+            onChange={(e) => handleQualityPartChange('resolution', e.target.value)}
+            aria-label="Çözünürlük Seçimi"
+            title="Çözünürlük Seçimi"
+          >
+            {Object.entries(RESOLUTION_OPTIONS).map(([key, cfg]) => (
+              <option key={key} value={key}>
+                Çözünürlük: {cfg.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="input"
+            style={{ width: 'auto', minHeight: 40, padding: '6px 12px', fontSize: '0.86rem' }}
+            value={activeQuality.fps}
+            onChange={(e) => handleQualityPartChange('fps', e.target.value)}
+            aria-label="FPS Seçimi"
+            title="Kare Hızı (FPS) Sabitleme"
+          >
+            {Object.entries(FPS_OPTIONS).map(([key, cfg]) => (
+              <option key={key} value={key}>
+                FPS: {cfg.label}
+              </option>
+            ))}
+          </select>
 
           <select
             className="input"
@@ -1172,21 +1191,27 @@ export default function StagePlayer({
                   <select
                     className="input"
                     style={{ width: 'auto', minHeight: 38, padding: '4px 10px', fontSize: '0.82rem', background: 'rgba(15,23,42,0.9)', color: '#fff' }}
-                    value={localScreenStream ? screenPreset : viewerQuality}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (localScreenStream) {
-                        onScreenPresetChange(val);
-                        onSharerQualityChange?.(val);
-                      } else if (remoteScreen) {
-                        onViewerQualityChange?.(val);
-                      } else {
-                        onScreenPresetChange(val);
-                      }
-                    }}
-                    title="Çözünürlük ve FPS"
+                    value={activeQuality.resolution}
+                    onChange={(e) => handleQualityPartChange('resolution', e.target.value)}
+                    aria-label="Tam Ekran Çözünürlük"
+                    title="Çözünürlük"
                   >
-                    {Object.entries(SCREEN_PRESETS).map(([key, cfg]) => (
+                    {Object.entries(RESOLUTION_OPTIONS).map(([key, cfg]) => (
+                      <option key={key} value={key}>
+                        {cfg.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    className="input"
+                    style={{ width: 'auto', minHeight: 38, padding: '4px 10px', fontSize: '0.82rem', background: 'rgba(15,23,42,0.9)', color: '#fff' }}
+                    value={activeQuality.fps}
+                    onChange={(e) => handleQualityPartChange('fps', e.target.value)}
+                    aria-label="Tam Ekran FPS"
+                    title="FPS Sabitle"
+                  >
+                    {Object.entries(FPS_OPTIONS).map(([key, cfg]) => (
                       <option key={key} value={key}>
                         {cfg.label}
                       </option>

@@ -14,50 +14,90 @@ function isMobileDevice() {
   );
 }
 
+export const RESOLUTION_OPTIONS = {
+  source: { label: 'Orijinal', width: null, height: null },
+  '4k': { label: '4K (2160p)', width: 3840, height: 2160 },
+  '2k': { label: '2K (1440p)', width: 2560, height: 1440 },
+  '1080p': { label: '1080p', width: 1920, height: 1080 },
+  '720p': { label: '720p', width: 1280, height: 720 },
+  '480p': { label: '480p', width: 854, height: 480 },
+};
+
+export const FPS_OPTIONS = {
+  unlimited: { label: 'Sınırsız FPS', fps: null, maxFps: 144 },
+  '120': { label: '120 FPS', fps: 120, maxFps: 120 },
+  '60': { label: '60 FPS', fps: 60, maxFps: 60 },
+  '30': { label: '30 FPS', fps: 30, maxFps: 30 },
+};
+
+const LEGACY_PRESET_MAP = {
+  unlimited: 'source@unlimited',
+  '4k60': '4k@60',
+  '1080p120': '1080p@120',
+  '1080p60': '1080p@60',
+  '720p60': '720p@60',
+  '480p30': '480p@30',
+};
+
+export function parseQualityKey(quality) {
+  if (quality && typeof quality === 'object') {
+    const resolution = RESOLUTION_OPTIONS[quality.resolution] ? quality.resolution : 'source';
+    const fps = FPS_OPTIONS[String(quality.fps)] ? String(quality.fps) : 'unlimited';
+    return { resolution, fps };
+  }
+  const normalized = LEGACY_PRESET_MAP[String(quality || '')] || String(quality || 'source@unlimited');
+  const [rawRes, rawFps] = normalized.split('@');
+  const resolution = RESOLUTION_OPTIONS[rawRes] ? rawRes : 'source';
+  const fps = FPS_OPTIONS[rawFps] ? rawFps : 'unlimited';
+  return { resolution, fps };
+}
+
+export function formatQualityKey(resolution, fps) {
+  const safeRes = RESOLUTION_OPTIONS[resolution] ? resolution : 'source';
+  const safeFps = FPS_OPTIONS[String(fps)] ? String(fps) : 'unlimited';
+  return `${safeRes}@${safeFps}`;
+}
+
+export function resolveQualityConfig(quality) {
+  const { resolution, fps } = parseQualityKey(quality);
+  const resCfg = RESOLUTION_OPTIONS[resolution];
+  const fpsCfg = FPS_OPTIONS[fps];
+
+  const baseBitrateByRes = {
+    source: 12_000_000,
+    '4k': 16_000_000,
+    '2k': 12_500_000,
+    '1080p': 8_000_000,
+    '720p': 4_200_000,
+    '480p': 2_000_000,
+  };
+  const fpsScale = fps === '30' ? 0.65 : fps === '120' ? 1.35 : 1;
+  const maxBitrate = Math.round((baseBitrateByRes[resolution] || 12_000_000) * fpsScale);
+
+  return {
+    key: `${resolution}@${fps}`,
+    resolution,
+    fpsKey: fps,
+    width: resCfg.width,
+    height: resCfg.height,
+    frameRate: fpsCfg.fps,
+    maxFrameRate: fpsCfg.maxFps,
+    maxBitrate,
+    label: `${resCfg.label} • ${fpsCfg.label}`,
+  };
+}
+
 export const SCREEN_PRESETS = {
-  unlimited: {
-    label: 'Sınırsız (Orijinal • Akıcı 60+ FPS)',
-    width: null,
-    height: null,
-    frameRate: 60,
-    maxFrameRate: 144,
-    maxBitrate: 12_000_000,
-  },
-  '4k60': {
-    label: '4K • 60 FPS',
-    width: 3840,
-    height: 2160,
-    frameRate: 60,
-    maxBitrate: 16_000_000,
-  },
-  '1080p120': {
-    label: '1080p • 120 FPS',
-    width: 1920,
-    height: 1080,
-    frameRate: 120,
-    maxBitrate: 12_000_000,
-  },
-  '1080p60': {
-    label: '1080p • 60 FPS',
-    width: 1920,
-    height: 1080,
-    frameRate: 60,
-    maxBitrate: 7_500_000,
-  },
-  '720p60': {
-    label: '720p • 60 FPS (Mobil Akıcı)',
-    width: 1280,
-    height: 720,
-    frameRate: 60,
-    maxBitrate: 4_000_000,
-  },
-  '480p30': {
-    label: '480p • 30 FPS (Veri Tasarrufu)',
-    width: 854,
-    height: 480,
-    frameRate: 30,
-    maxBitrate: 1_800_000,
-  },
+  'source@unlimited': resolveQualityConfig('source@unlimited'),
+  '4k@60': resolveQualityConfig('4k@60'),
+  '2k@60': resolveQualityConfig('2k@60'),
+  '2k@30': resolveQualityConfig('2k@30'),
+  '1080p@120': resolveQualityConfig('1080p@120'),
+  '1080p@60': resolveQualityConfig('1080p@60'),
+  '1080p@30': resolveQualityConfig('1080p@30'),
+  '720p@60': resolveQualityConfig('720p@60'),
+  '720p@30': resolveQualityConfig('720p@30'),
+  '480p@30': resolveQualityConfig('480p@30'),
 };
 
 export class WebRTCManager {
@@ -87,7 +127,7 @@ export class WebRTCManager {
     this.localScreenStream = null;
     this.localScreenRawStream = null;
     this.localScreenAudioNodes = null;
-    this.screenPreset = 'unlimited';
+    this.screenPreset = 'source@unlimited';
     this.contentHint = 'motion';
     this.masterVolume = 1;
     this.deafened = false;
@@ -345,7 +385,7 @@ export class WebRTCManager {
         peerState.makingOffer = true;
         this._preferHardwareVideoCodecs(pc);
         this._sendStreamMetadata(remoteUserId);
-        const cfg = SCREEN_PRESETS[peerState.requestedPreset || this.screenPreset] || SCREEN_PRESETS.unlimited;
+        const cfg = resolveQualityConfig(peerState.requestedPreset || this.screenPreset);
         try {
           const offer = await pc.createOffer();
           const tunedSdp = this._tuneAudioSdp(this._tuneVideoSdp(offer.sdp, cfg.maxBitrate));
@@ -526,7 +566,7 @@ export class WebRTCManager {
         if (data.description.type === 'offer') {
           this._preferHardwareVideoCodecs(pc);
           this._sendStreamMetadata(rid);
-          const cfg = SCREEN_PRESETS[peer.requestedPreset || this.screenPreset] || SCREEN_PRESETS.unlimited;
+          const cfg = resolveQualityConfig(peer.requestedPreset || this.screenPreset);
           try {
             const answer = await pc.createAnswer();
             const tunedSdp = this._tuneAudioSdp(this._tuneVideoSdp(answer.sdp, cfg.maxBitrate));
@@ -758,23 +798,25 @@ export class WebRTCManager {
   }
 
   _buildVideoConstraints(cfg) {
+    const fpsConstraint = cfg?.frameRate
+      ? { ideal: cfg.frameRate, max: cfg.frameRate }
+      : { ideal: 60, max: cfg?.maxFrameRate || 144 };
+
     if (!cfg || (!cfg.width && !cfg.height)) {
-      return {
-        frameRate: { ideal: cfg?.frameRate || 60, max: cfg?.maxFrameRate || 144 },
-      };
+      return { frameRate: fpsConstraint };
     }
     return {
       width: { ideal: cfg.width, max: cfg.width },
       height: { ideal: cfg.height, max: cfg.height },
-      frameRate: { ideal: cfg.frameRate, max: cfg.frameRate },
+      frameRate: fpsConstraint,
     };
   }
 
-  async startScreenShare({ preset = 'unlimited', includeAudio = true, contentHint = 'motion' } = {}) {
+  async startScreenShare({ preset = 'source@unlimited', includeAudio = true, contentHint = 'motion' } = {}) {
     this.stopScreenShare();
-    this.screenPreset = preset;
+    const cfg = resolveQualityConfig(preset);
+    this.screenPreset = cfg.key;
     this.contentHint = contentHint;
-    const cfg = SCREEN_PRESETS[preset] || SCREEN_PRESETS.unlimited;
 
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: this._buildVideoConstraints(cfg),
@@ -793,11 +835,11 @@ export class WebRTCManager {
     return stream;
   }
 
-  async startLocalVideoElementBroadcast(videoEl, { preset = 'unlimited' } = {}) {
+  async startLocalVideoElementBroadcast(videoEl, { preset = 'source@unlimited' } = {}) {
     this.stopScreenShare();
-    this.screenPreset = preset;
+    const cfg = resolveQualityConfig(preset);
+    this.screenPreset = cfg.key;
     this.contentHint = 'motion';
-    const cfg = SCREEN_PRESETS[preset] || SCREEN_PRESETS.unlimited;
 
     const captureFn = videoEl.captureStream || videoEl.mozCaptureStream;
     if (!captureFn) {
@@ -859,9 +901,9 @@ export class WebRTCManager {
   }
 
   async updateLocalScreenQuality(preset) {
-    this.screenPreset = preset;
+    const cfg = resolveQualityConfig(preset);
+    this.screenPreset = cfg.key;
     if (!this.localScreenStream) return;
-    const cfg = SCREEN_PRESETS[preset] || SCREEN_PRESETS.unlimited;
     const [videoTrack] = this.localScreenStream.getVideoTracks();
     if (videoTrack) {
       try {
@@ -870,15 +912,16 @@ export class WebRTCManager {
     }
 
     for (const peer of this.peers.values()) {
-      await this._applySenderPreset(peer, preset);
+      await this._applySenderPreset(peer, cfg.key);
     }
   }
 
   requestRemoteQuality(sharerUserId, preset) {
     if (!sharerUserId) return;
+    const cfg = resolveQualityConfig(preset);
     this.socket.emit('webrtc:quality-request', {
       toUserId: Number(sharerUserId),
-      preset: preset || 'unlimited',
+      preset: cfg.key,
     });
   }
 
@@ -890,9 +933,8 @@ export class WebRTCManager {
   }
 
   async _applySenderPreset(peerState, preset) {
-    const chosenPreset = preset || this.screenPreset || 'unlimited';
-    peerState.requestedPreset = chosenPreset;
-    const cfg = SCREEN_PRESETS[chosenPreset] || SCREEN_PRESETS.unlimited;
+    const cfg = resolveQualityConfig(preset || this.screenPreset);
+    peerState.requestedPreset = cfg.key;
     const videoTrack = this.localScreenStream?.getVideoTracks()?.[0];
     const nativeHeight = videoTrack?.getSettings?.()?.height || 1080;
 
@@ -907,12 +949,13 @@ export class WebRTCManager {
         params.encodings[0].maxBitrate = cfg.maxBitrate;
         params.encodings[0].priority = 'high';
         params.encodings[0].networkPriority = 'high';
-        if (chosenPreset === 'unlimited' || !cfg.height) {
-          params.encodings[0].scaleResolutionDownBy = 1;
-          delete params.encodings[0].maxFramerate;
-        } else {
-          params.encodings[0].scaleResolutionDownBy = Math.max(1, nativeHeight / cfg.height);
+        params.encodings[0].scaleResolutionDownBy = cfg.height
+          ? Math.max(1, nativeHeight / cfg.height)
+          : 1;
+        if (cfg.frameRate) {
           params.encodings[0].maxFramerate = cfg.frameRate;
+        } else {
+          delete params.encodings[0].maxFramerate;
         }
         await sender.setParameters(params);
       } catch {}
