@@ -140,28 +140,6 @@ export default function Lobby({
     }
   }
 
-  async function createQuickRoom(mode, defaultTitle) {
-    setCreating(true);
-    try {
-      const res = await apiFetch('/api/rooms', {
-        method: 'POST',
-        body: {
-          title: `${user.displayName} • ${defaultTitle}`,
-          isPublic: true,
-          maxUsers: 2,
-          passcode: '',
-          allowGuestControls: true,
-          initialMode: mode,
-        },
-      });
-      onJoinRoom(res.room.code, '');
-    } catch (err) {
-      setJoinError(err.message);
-    } finally {
-      setCreating(false);
-    }
-  }
-
   function modeMeta(mode) {
     if (mode === 'youtube') return { text: 'YouTube', Icon: Youtube };
     if (mode === 'video') return { text: 'Film / Video', Icon: Film };
@@ -215,40 +193,6 @@ export default function Lobby({
             )}
           </button>
         </nav>
-
-        {/* Quick Join Box inside Sidebar */}
-        <div
-          style={{
-            marginTop: 8,
-            padding: 14,
-            borderRadius: 18,
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-subtle)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 7 }}>
-            <Tv size={16} style={{ color: 'var(--accent)' }} />
-            Kodla Hemen Katıl
-          </div>
-          <form onSubmit={handleJoinSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <input
-              className="input"
-              style={{ minHeight: 42 }}
-              placeholder="Kod veya link yapıştır..."
-              value={joinInput}
-              onChange={(e) => setJoinInput(e.target.value)}
-            />
-            <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
-              Odaya Gir <ArrowRight size={16} />
-            </button>
-          </form>
-          {joinError && (
-            <div style={{ color: 'var(--danger)', fontSize: '0.8rem', fontWeight: 600 }}>{joinError}</div>
-          )}
-        </div>
 
         <div className="rail-footer">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -308,70 +252,45 @@ export default function Lobby({
       <main className="main-canvas">
         {activeTab === 'home' && (
           <>
-            {/* Visual Cinema Hero Banner */}
+            {/* Clean Cinema Hero Banner */}
             <section className="hero-banner">
               <img src="/assets/splash-desktop.jpg" alt="Yahxi Cinema" className="hero-banner-bg" />
               <div className="hero-banner-scrim" />
               <div className="hero-banner-content">
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <span className="badge badge-accent">
-                    <Sparkles size={13} /> Sınırsız FPS &amp; Çözünürlük
-                  </span>
-                  <span className="badge" style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', borderColor: 'rgba(255,255,255,0.22)' }}>
-                    P2P Düşük Gecikme
-                  </span>
-                </div>
-                <h1 style={{ margin: 0, fontSize: 'clamp(1.6rem, 3vw, 2.35rem)', lineHeight: 1.15 }}>
+                <h1 style={{ margin: 0, fontSize: 'clamp(1.55rem, 2.8vw, 2.2rem)', lineHeight: 1.15 }}>
                   Hoş geldin, {user.displayName}!
                 </h1>
-                <p style={{ margin: 0, color: 'rgba(255,255,255,0.86)', fontSize: '1rem', lineHeight: 1.5 }}>
-                  Ekranını sistem sesiyle paylaş, YouTube veya bilgisayarındaki filmi aç, arkadaşlarınla sohbet ederek birlikte izle.
+                <p style={{ margin: 0, color: 'rgba(255,255,255,0.84)', fontSize: '0.98rem', lineHeight: 1.5, maxWidth: 520 }}>
+                  Ekranını paylaş, YouTube veya film aç, arkadaşlarınla birlikte izle.
                 </p>
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
                   <button type="button" className="btn btn-primary btn-lg" onClick={() => setActiveTab('create')}>
                     <Plus size={20} /> Yeni Oda Oluştur
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-lg"
-                    style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', borderColor: 'rgba(255,255,255,0.32)' }}
-                    onClick={() => joinInputRef.current?.focus()}
-                  >
-                    <Tv size={19} /> Kodla Odaya Katıl
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-lg"
-                    style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', borderColor: 'rgba(255,255,255,0.28)' }}
-                    onClick={() => createQuickRoom('screen', 'Hızlı Sinema')}
-                    disabled={creating}
-                  >
-                    <Monitor size={19} /> Hızlı 2 Kişilik Oda Aç
-                  </button>
                 </div>
               </div>
             </section>
 
-            {/* Always-Visible Quick Join Room Card (Desktop & Mobile) */}
-            <section className="glass-panel" style={{ borderRadius: 22, padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ fontWeight: 800, fontSize: '1.08rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Tv size={19} style={{ color: 'var(--accent)' }} />
-                Davet Kodu veya Link ile Odaya Katıl
+            {/* Clean Single-Row Join Room Bar (Desktop & Mobile) */}
+            <section className="glass-panel lobby-join-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '0.96rem' }}>
+                <Tv size={18} style={{ color: 'var(--accent)' }} />
+                <span>Odaya Katıl</span>
               </div>
-              <form onSubmit={handleJoinSubmit} style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <form onSubmit={handleJoinSubmit} className="lobby-join-form">
                 <input
                   ref={joinInputRef}
                   className="input"
-                  style={{ flex: 1, minWidth: 200 }}
-                  placeholder="Oda kodu (ör. YHX4K9P) veya davet linki yapıştır..."
+                  style={{ flex: '1 1 220px', minWidth: 0 }}
+                  placeholder="Davet kodu (ör. YHX4K9P) veya link yapıştır..."
                   value={joinInput}
                   onChange={(e) => setJoinInput(e.target.value)}
                 />
-                <button type="submit" className="btn btn-primary btn-lg" style={{ minHeight: 48 }}>
-                  Odaya Katıl <ArrowRight size={18} />
+                <button type="submit" className="btn btn-primary" style={{ minHeight: 46, padding: '0 22px' }}>
+                  Katıl <ArrowRight size={17} />
                 </button>
               </form>
-              {joinError && <div style={{ color: 'var(--danger)', fontSize: '0.88rem', fontWeight: 600 }}>{joinError}</div>}
+              {joinError && <div style={{ color: 'var(--danger)', fontSize: '0.86rem', fontWeight: 600 }}>{joinError}</div>}
             </section>
 
             {!isCloudMode && lanUrls.length > 0 && (
@@ -407,57 +326,6 @@ export default function Lobby({
                 </button>
               </section>
             )}
-
-            {/* 1-Click Quick Start Mode Cards */}
-            <section>
-              <h2 style={{ margin: '0 0 12px', fontSize: '1.15rem' }}>Tek Tıkla Başlat</h2>
-              <div className="quick-start-grid">
-                <button
-                  type="button"
-                  className="glass-panel quick-card"
-                  disabled={creating}
-                  onClick={() => createQuickRoom('screen', 'Ekran Yayını')}
-                >
-                  <div className="quick-card-icon">
-                    <Monitor size={26} />
-                  </div>
-                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>Ekran Paylaşımı</div>
-                  <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Sınırsız FPS &amp; çözünürlükle ekranını ve sistem sesini anında paylaş.
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  className="glass-panel quick-card"
-                  disabled={creating}
-                  onClick={() => createQuickRoom('youtube', 'YouTube Partisi')}
-                >
-                  <div className="quick-card-icon">
-                    <Youtube size={26} />
-                  </div>
-                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>YouTube Partisi</div>
-                  <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Videoları sıraya ekle, durdurma ve sarmayı herkesle senkronize izle.
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  className="glass-panel quick-card"
-                  disabled={creating}
-                  onClick={() => createQuickRoom('video', 'Film Gecesi')}
-                >
-                  <div className="quick-card-icon">
-                    <Film size={26} />
-                  </div>
-                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>Film / Video Gecesi</div>
-                  <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Bilgisayarındaki filmi yüklemeden doğrudan P2P yayınla veya MP4 linki aç.
-                  </div>
-                </button>
-              </div>
-            </section>
 
             {/* Public Rooms Grid */}
             <section>

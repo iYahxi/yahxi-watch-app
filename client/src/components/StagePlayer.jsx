@@ -85,6 +85,7 @@ export default function StagePlayer({
   const [videoUrlInput, setVideoUrlInput] = useState('');
   const [localMovieUrl, setLocalMovieUrl] = useState('');
   const [showQueue, setShowQueue] = useState(false);
+  const [showStreamOptions, setShowStreamOptions] = useState(false);
   const [needsPlayTap, setNeedsPlayTap] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
@@ -519,46 +520,81 @@ export default function StagePlayer({
 
   return (
     <div className="stage-column">
-      {/* Mode bar */}
-      <div className="glass-panel" style={{ borderRadius: 18, padding: '10px 14px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {/* Unified Stage Header Bar */}
+      <div className="glass-panel stage-topbar">
+        <div className="segmented-bar" role="tablist" aria-label="İzleme Modu">
           {[
-            { id: 'screen', label: 'Ekran Paylaşımı', Icon: Monitor },
-            { id: 'youtube', label: 'YouTube', Icon: Youtube },
-            { id: 'video', label: 'Film / Video', Icon: Film },
-          ].map(({ id, label, Icon }) => (
+            { id: 'screen', label: 'Ekran', fullLabel: 'Ekran Paylaşımı', Icon: Monitor },
+            { id: 'youtube', label: 'YouTube', fullLabel: 'YouTube', Icon: Youtube },
+            { id: 'video', label: 'Film', fullLabel: 'Film / Video', Icon: Film },
+          ].map(({ id, label, fullLabel, Icon }) => (
             <button
               key={id}
               type="button"
+              role="tab"
+              aria-selected={mediaState.mode === id}
               disabled={!canControl && mediaState.mode !== id}
-              className={`btn ${mediaState.mode === id ? 'btn-primary' : 'btn-secondary'}`}
-              style={{ minHeight: 42, padding: '0 16px' }}
+              className={`segmented-btn ${mediaState.mode === id ? 'active' : ''}`}
               onClick={() => canControl && socket.emit('media:set-mode', { mode: id })}
             >
-              <Icon size={17} /> {label}
+              <Icon size={16} aria-hidden="true" />
+              <span className="hide-mobile">{fullLabel}</span>
+              <span className="show-mobile-inline">{label}</span>
             </button>
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div className="stage-topbar-actions">
+          {mediaState.mode === 'screen' && (
+            <>
+              {localScreenStream ? (
+                <button type="button" className="btn btn-danger btn-sm" onClick={onStopScreenShare}>
+                  <MonitorOff size={16} /> <span>Durdur</span>
+                </button>
+              ) : supportsDisplayMedia ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={!canControl}
+                  onClick={onStartScreenShare}
+                >
+                  <Monitor size={16} /> <span>Ekran Paylaş</span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                className={`btn btn-sm ${showStreamOptions ? 'btn-primary' : 'btn-secondary'}`}
+                aria-expanded={showStreamOptions}
+                onClick={() => setShowStreamOptions((v) => !v)}
+                title="Yayın ve Kalite Ayarları"
+              >
+                <SlidersHorizontal size={15} />
+                <span className="hide-mobile">Kalite</span>
+              </button>
+            </>
+          )}
+
           <button
             type="button"
             className="btn btn-secondary btn-icon hide-mobile"
+            style={{ width: 40, height: 40, minWidth: 40 }}
             onClick={onToggleTheaterMode}
-            title={theaterMode ? 'Paneli Göster' : 'Sinema Modu'}
+            title={theaterMode ? 'Paneli Göster' : 'Odak (Sinema) Modu'}
+            aria-label={theaterMode ? 'Paneli Göster' : 'Odak Modu'}
           >
             {theaterMode ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
           </button>
         </div>
       </div>
 
-      {/* Mode Specific Controls */}
-      {mediaState.mode === 'screen' && (
-        <div className="glass-panel" style={{ borderRadius: 18, padding: '10px 14px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+      {/* Expandable Screen Quality & Options Drawer */}
+      {mediaState.mode === 'screen' && showStreamOptions && (
+        <div className="glass-panel room-settings-tray">
           {localScreenStream || !remoteScreen ? (
             <select
               className="input"
-              style={{ width: 'auto', minHeight: 42, padding: '6px 12px' }}
+              style={{ width: 'auto', minHeight: 40, padding: '6px 12px', fontSize: '0.86rem' }}
               value={screenPreset}
               onChange={(e) => {
                 onScreenPresetChange(e.target.value);
@@ -575,7 +611,7 @@ export default function StagePlayer({
           ) : (
             <select
               className="input"
-              style={{ width: 'auto', minHeight: 42, padding: '6px 12px' }}
+              style={{ width: 'auto', minHeight: 40, padding: '6px 12px', fontSize: '0.86rem' }}
               value={viewerQuality}
               onChange={(e) => onViewerQualityChange?.(e.target.value)}
               title="İzlediğin yayının çözünürlük ve FPS'ini canlı değiştir"
@@ -590,7 +626,7 @@ export default function StagePlayer({
 
           <select
             className="input"
-            style={{ width: 'auto', minHeight: 42, padding: '6px 12px' }}
+            style={{ width: 'auto', minHeight: 40, padding: '6px 12px', fontSize: '0.86rem' }}
             value={contentHint}
             onChange={(e) => onContentHintChange(e.target.value)}
             disabled={Boolean(localScreenStream)}
@@ -599,7 +635,7 @@ export default function StagePlayer({
             <option value="detail">Mod: Keskin Ekran / Metin</option>
           </select>
 
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: '0.9rem', fontWeight: 600, cursor: 'pointer' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: '0.88rem', fontWeight: 600, cursor: 'pointer' }}>
             <input
               type="checkbox"
               checked={includeSystemAudio}
@@ -608,24 +644,6 @@ export default function StagePlayer({
             />
             Sistem Sesi
           </label>
-
-          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-            {localScreenStream ? (
-              <button type="button" className="btn btn-danger" style={{ minHeight: 42 }} onClick={onStopScreenShare}>
-                <MonitorOff size={17} /> Paylaşımı Durdur
-              </button>
-            ) : supportsDisplayMedia ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ minHeight: 42 }}
-                disabled={!canControl}
-                onClick={onStartScreenShare}
-              >
-                <Monitor size={17} /> Ekran Paylaş
-              </button>
-            ) : null}
-          </div>
         </div>
       )}
 

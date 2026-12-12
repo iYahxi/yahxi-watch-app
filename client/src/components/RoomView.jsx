@@ -18,6 +18,7 @@ import {
   AudioLines,
   Bell,
   BellOff,
+  Smile,
 } from 'lucide-react';
 import { getServerBaseUrl } from '../lib/api';
 import { WebRTCManager } from '../lib/webrtc';
@@ -72,6 +73,7 @@ export default function RoomView({
   const [deafened, setDeafened] = useState(false);
   const [masterVolume, setMasterVolume] = useState(1);
   const [showMicConfig, setShowMicConfig] = useState(false);
+  const [showReactionTray, setShowReactionTray] = useState(false);
   const [echoCancellation, setEchoCancellation] = useState(true);
   const [noiseSuppression, setNoiseSuppression] = useState(true);
   const [audioDevices, setAudioDevices] = useState([]);
@@ -490,41 +492,33 @@ export default function RoomView({
             onSharerQualityChange={(q) => rtcRef.current?.updateLocalScreenQuality(q)}
           />
 
-          {/* Bottom Control Dock */}
-          <div className="control-dock glass-panel">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {/* Clean Single-Row Bottom Control Dock */}
+          <div className="control-dock glass-panel" role="toolbar" aria-label="Oda Kontrolleri">
+            <div className="dock-group" role="group" aria-label="Ses ve Mikrofon">
               <button
                 type="button"
-                className={`btn ${micOn ? 'btn-primary' : 'btn-danger'}`}
+                className={`btn btn-sm ${micOn ? 'btn-primary' : 'btn-danger'}`}
+                aria-pressed={micOn}
                 onClick={toggleMic}
               >
-                {micOn ? <Mic size={17} /> : <MicOff size={17} />}
-                <span>{micOn ? 'Mikrofon Açık' : 'Mikrofon Kapalı'}</span>
+                {micOn ? <Mic size={16} aria-hidden="true" /> : <MicOff size={16} aria-hidden="true" />}
+                <span>{micOn ? 'Mikrofon' : 'Mik Kapalı'}</span>
               </button>
 
               <button
                 type="button"
                 className={`btn btn-icon ${deafened ? 'btn-danger' : 'btn-secondary'}`}
+                style={{ width: 42, height: 42, minWidth: 42 }}
+                aria-pressed={deafened}
+                aria-label={deafened ? 'Kulaklık Sesini Aç' : 'Tüm Sesleri Sustur'}
                 onClick={toggleDeafen}
-                title={deafened ? 'Sesi Aç' : 'Tüm Sesleri Sustur'}
+                title={deafened ? 'Kulaklık Sesini Aç' : 'Tüm Sesleri Sustur'}
               >
-                {deafened ? <HeadphoneOff size={17} /> : <Headphones size={17} />}
+                {deafened ? <HeadphoneOff size={17} aria-hidden="true" /> : <Headphones size={17} aria-hidden="true" />}
               </button>
 
-              <button
-                type="button"
-                className="btn btn-secondary btn-icon"
-                onClick={() => {
-                  refreshAudioDevices();
-                  setShowMicConfig((v) => !v);
-                }}
-                title="Mikrofon Ayarları"
-              >
-                <SlidersHorizontal size={16} />
-              </button>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 6px' }}>
-                <Volume2 size={16} style={{ color: 'var(--text-secondary)' }} />
+              <div className="dock-volume">
+                <Volume2 size={16} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} aria-hidden="true" />
                 <input
                   type="range"
                   min={0}
@@ -532,65 +526,97 @@ export default function RoomView({
                   step={0.05}
                   value={deafened ? 0 : masterVolume}
                   onChange={(e) => handleMasterVolume(Number(e.target.value))}
-                  style={{ width: 88 }}
+                  aria-label="Ana Ses Seviyesi"
                   title={`Ana Ses: ${Math.round(masterVolume * 100)}%`}
                 />
-                <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)', minWidth: 34 }}>
+                <span className="dock-volume-pct">
                   {deafened ? '0%' : `${Math.round(masterVolume * 100)}%`}
                 </span>
               </div>
+            </div>
 
+            <span className="toolbar-divider hide-mobile" role="separator" aria-orientation="vertical" />
+
+            <div className="dock-group" role="group" aria-label="Tepki ve Ayarlar">
+              <div className="reaction-popover-wrap">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${showReactionTray ? 'btn-primary' : 'btn-secondary'}`}
+                  aria-expanded={showReactionTray}
+                  onClick={() => setShowReactionTray((v) => !v)}
+                  title="Tepki Gönder"
+                >
+                  <Smile size={16} aria-hidden="true" />
+                  <span>Tepki</span>
+                </button>
+
+                {showReactionTray && (
+                  <div className="reaction-popover glass-panel" role="group" aria-label="Tepki Seç">
+                    {REACTION_BAR.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        className="reaction-item-btn"
+                        onClick={() => {
+                          socket.emit('chat:reaction', { emoji: em });
+                          setShowReactionTray(false);
+                        }}
+                        title="Tepki Gönder"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className={`btn btn-sm ${showMicConfig ? 'btn-primary' : 'btn-secondary'}`}
+                aria-expanded={showMicConfig}
+                onClick={() => {
+                  refreshAudioDevices();
+                  setShowMicConfig((v) => !v);
+                }}
+                title="Ses ve Mikrofon Ayarları"
+              >
+                <SlidersHorizontal size={15} aria-hidden="true" />
+                <span>Ses Ayarları</span>
+              </button>
+
+              {isHost && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-icon"
+                  style={{ width: 42, height: 42, minWidth: 42 }}
+                  onClick={() => setShowRoomSettings(true)}
+                  aria-label="Oda Yönetici Ayarları"
+                  title="Oda Yönetici Ayarları"
+                >
+                  <Settings size={17} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Expandable Audio & Mic Settings Panel */}
+          {showMicConfig && (
+            <div className="glass-panel room-settings-tray">
               <button
                 type="button"
                 className={`btn btn-sm ${duckingEnabled ? 'btn-primary' : 'btn-secondary'}`}
+                aria-pressed={duckingEnabled}
                 onClick={() => setDuckingEnabled((v) => !v)}
-                title="Biri konuşurken film/video sesini hafifçe azaltır, susunca anında eski haline döndürür"
+                title="Biri konuşurken film/video sesini hafifçe azaltır, susunca eski haline döndürür"
               >
-                <AudioLines size={15} />
-                <span>{duckingEnabled ? (isDucking ? 'Ses Kısıldı' : 'Konuşunca Kıs') : 'Kısma Kapalı'}</span>
+                <AudioLines size={15} aria-hidden="true" />
+                <span>{duckingEnabled ? (isDucking ? 'Ses Kısıldı' : 'Konuşunca Kıs: Açık') : 'Konuşunca Kıs: Kapalı'}</span>
               </button>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {REACTION_BAR.map((em) => (
-                  <button
-                    key={em}
-                    type="button"
-                    onClick={() => socket.emit('chat:reaction', { emoji: em })}
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: 12,
-                      background: 'var(--bg-card)',
-                      border: '1px solid var(--border-subtle)',
-                      fontSize: '1.15rem',
-                    }}
-                    title="Tepki Gönder"
-                  >
-                    {em}
-                  </button>
-                ))}
-              </div>
-
-              {localScreenStream ? (
-                <button type="button" className="btn btn-danger" onClick={stopScreenShare}>
-                  <MonitorOff size={16} /> <span className="hide-mobile">Durdur</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={!canControl}
-                  onClick={startScreenShare}
-                >
-                  <Monitor size={16} /> <span className="hide-mobile">Ekran Paylaş</span>
-                </button>
-              )}
 
               <button
                 type="button"
-                className={`btn btn-icon ${uiSounds ? 'btn-secondary' : 'btn-danger'}`}
+                className={`btn btn-sm ${uiSounds ? 'btn-secondary' : 'btn-danger'}`}
+                aria-pressed={uiSounds}
                 onClick={() => {
                   const next = !uiSounds;
                   setUiSounds(next);
@@ -598,27 +624,13 @@ export default function RoomView({
                 }}
                 title={uiSounds ? 'Arayüz Sesleri Açık' : 'Arayüz Sesleri Kapalı'}
               >
-                {uiSounds ? <Bell size={16} /> : <BellOff size={16} />}
+                {uiSounds ? <Bell size={15} aria-hidden="true" /> : <BellOff size={15} aria-hidden="true" />}
+                <span>{uiSounds ? 'Arayüz Sesleri: Açık' : 'Arayüz Sesleri: Kapalı'}</span>
               </button>
 
-              {isHost && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-icon"
-                  onClick={() => setShowRoomSettings(true)}
-                  title="Oda Yönetici Ayarları"
-                >
-                  <Settings size={17} />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {showMicConfig && (
-            <div className="glass-panel" style={{ borderRadius: 16, padding: 12, display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
               <select
                 className="input"
-                style={{ width: 'auto', minWidth: 200, minHeight: 34, fontSize: '0.82rem' }}
+                style={{ width: 'auto', minWidth: 185, minHeight: 38, fontSize: '0.84rem' }}
                 value={selectedMicId}
                 onChange={(e) => setSelectedMicId(e.target.value)}
               >
@@ -630,7 +642,7 @@ export default function RoomView({
                 ))}
               </select>
 
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.84rem', fontWeight: 600 }}>
                 <input
                   type="checkbox"
                   checked={echoCancellation}
@@ -639,7 +651,7 @@ export default function RoomView({
                 Yankı Engelleme
               </label>
 
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.84rem', fontWeight: 600 }}>
                 <input
                   type="checkbox"
                   checked={noiseSuppression}
