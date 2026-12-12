@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,6 +19,9 @@ import androidx.activity.EdgeToEdge;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import java.util.ArrayList;
@@ -46,7 +50,38 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void applyOrientationAndBars(String mode) {
+        runOnUiThread(() -> {
+            WindowInsetsControllerCompat controller =
+                    WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if ("landscape".equalsIgnoreCase(mode)) {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                if (controller != null) {
+                    controller.setSystemBarsBehavior(
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    );
+                    controller.hide(WindowInsetsCompat.Type.systemBars());
+                }
+            } else if ("portrait".equalsIgnoreCase(mode)) {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                if (controller != null) {
+                    controller.show(WindowInsetsCompat.Type.systemBars());
+                }
+            } else {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                if (controller != null) {
+                    controller.show(WindowInsetsCompat.Type.systemBars());
+                }
+            }
+        });
+    }
+
     public class YahxiBridge {
+        @JavascriptInterface
+        public void setOrientation(String mode) {
+            applyOrientationAndBars(mode != null ? mode : "auto");
+        }
+
         @JavascriptInterface
         public void notify(String title, String body) {
             if (Build.VERSION.SDK_INT >= 33 &&
@@ -119,6 +154,7 @@ public class MainActivity extends BridgeActivity {
                     }
                     customView = view;
                     customViewCallback = callback;
+                    applyOrientationAndBars("landscape");
                     FrameLayout decor = (FrameLayout) getWindow().getDecorView();
                     decor.addView(
                             customView,
@@ -132,6 +168,7 @@ public class MainActivity extends BridgeActivity {
                 @Override
                 public void onHideCustomView() {
                     if (customView == null) return;
+                    applyOrientationAndBars("auto");
                     FrameLayout decor = (FrameLayout) getWindow().getDecorView();
                     decor.removeView(customView);
                     customView = null;

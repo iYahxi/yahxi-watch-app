@@ -854,6 +854,27 @@ html[data-theme='pink'] .hero-banner-scrim {
   background: #000 !important;
 }
 
+.stage-viewport.pseudo-fullscreen.fs-rotate-landscape {
+  inset: auto !important;
+  top: 50% !important;
+  left: 50% !important;
+  width: 100dvh !important;
+  height: 100vw !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  transform: translate(-50%, -50%) rotate(90deg) !important;
+  transform-origin: center center !important;
+}
+
+.stage-viewport.fs-rotate-landscape .fs-hud-bar {
+  left: 16px;
+  right: 16px;
+  bottom: 12px;
+  padding: 8px 12px;
+  gap: 8px;
+}
+
 .stage-corner-controls {
   position: absolute;
   top: 12px;

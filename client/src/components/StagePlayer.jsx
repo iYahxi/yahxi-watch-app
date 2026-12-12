@@ -6,6 +6,7 @@ import {
   Film,
   Maximize2,
   Minimize2,
+  RotateCw,
   PictureInPicture2,
   ListPlus,
   Play,
@@ -91,6 +92,9 @@ export default function StagePlayer({
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const [hudVisible, setHudVisible] = useState(false);
   const [videoFit, setVideoFit] = useState('contain'); // 'contain' | 'cover'
+  const [forceRotateLandscape, setForceRotateLandscape] = useState(false);
+  const [manualPortrait, setManualPortrait] = useState(false);
+  const rotateCheckTimerRef = useRef(null);
 
   const activeScreenStream = localScreenStream || remoteScreen?.stream || null;
   const hasActiveVideo = Boolean(
@@ -395,18 +399,72 @@ export default function StagePlayer({
     e.target.value = '';
   }
 
+  function isPortraitMobileViewport() {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.innerHeight > window.innerWidth &&
+      Math.min(window.innerWidth, window.innerHeight) <= 768
+    );
+  }
+
+  function isNarrowMobileViewport() {
+    if (typeof window === 'undefined') return false;
+    return Math.min(window.innerWidth, window.innerHeight) <= 768;
+  }
+
+  function unlockOrientation() {
+    clearTimeout(rotateCheckTimerRef.current);
+    setForceRotateLandscape(false);
+    setManualPortrait(false);
+    try {
+      window.YahxiAndroid?.setOrientation?.('auto');
+    } catch {}
+    try {
+      window.screen?.orientation?.unlock?.();
+    } catch {}
+  }
+
+  function lockLandscapeOrientation() {
+    setManualPortrait(false);
+    const hasNativeBridge = Boolean(window.YahxiAndroid?.setOrientation);
+    try {
+      window.YahxiAndroid?.setOrientation?.('landscape');
+    } catch {}
+    try {
+      window.screen?.orientation?.lock?.('landscape')?.catch?.(() => {});
+    } catch {}
+
+    if (isPortraitMobileViewport()) {
+      if (!hasNativeBridge) {
+        setForceRotateLandscape(true);
+      }
+      clearTimeout(rotateCheckTimerRef.current);
+      rotateCheckTimerRef.current = setTimeout(() => {
+        if (isPortraitMobileViewport()) {
+          setForceRotateLandscape(true);
+        } else {
+          setForceRotateLandscape(false);
+        }
+      }, 280);
+    } else {
+      setForceRotateLandscape(false);
+    }
+  }
+
   useEffect(() => {
     const onFsChange = () => {
       const nativeFs = Boolean(document.fullscreenElement);
       if (nativeFs) {
         enteredNativeFsRef.current = true;
         setIsFullscreen(true);
+        lockLandscapeOrientation();
       } else if (enteredNativeFsRef.current) {
         enteredNativeFsRef.current = false;
         setPseudoFullscreen(false);
         setIsFullscreen(false);
         setHudVisible(false);
         clearTimeout(hudHideTimerRef.current);
+        unlockOrientation();
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
@@ -430,17 +488,26 @@ export default function StagePlayer({
         if (document.fullscreenElement) {
           document.exitFullscreen?.().catch(() => {});
         }
-        try {
-          window.screen?.orientation?.unlock?.();
-        } catch {}
+        unlockOrientation();
+      }
+    };
+    const onResizeOrOrient = () => {
+      if (window.innerWidth > window.innerHeight) {
+        setForceRotateLandscape(false);
+      } else if (!manualPortrait && isPortraitMobileViewport()) {
+        setForceRotateLandscape(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResizeOrOrient);
+    window.addEventListener('orientationchange', onResizeOrOrient);
     return () => {
       document.body.style.overflow = '';
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResizeOrOrient);
+      window.removeEventListener('orientationchange', onResizeOrOrient);
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, manualPortrait]);
 
   function showHudTemporarily() {
     setHudVisible(true);
@@ -483,15 +550,14 @@ export default function StagePlayer({
       if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
       }
-      try {
-        window.screen?.orientation?.unlock?.();
-      } catch {}
+      unlockOrientation();
       return;
     }
 
     setPseudoFullscreen(true);
     setIsFullscreen(true);
     showHudTemporarily();
+    lockLandscapeOrientation();
 
     enteredNativeFsRef.current = false;
     if (el.requestFullscreen) {
@@ -499,13 +565,26 @@ export default function StagePlayer({
         .then(() => {
           if (document.fullscreenElement) {
             enteredNativeFsRef.current = true;
+            try {
+              window.screen?.orientation?.lock?.('landscape')?.catch?.(() => {});
+            } catch {}
           }
         })
         .catch(() => {});
     }
-    try {
-      window.screen?.orientation?.lock?.('landscape')?.catch?.(() => {});
-    } catch {}
+  }
+
+  function handleToggleManualRotate() {
+    if (forceRotateLandscape) {
+      setManualPortrait(true);
+      setForceRotateLandscape(false);
+      try {
+        window.YahxiAndroid?.setOrientation?.('portrait');
+      } catch {}
+    } else {
+      setManualPortrait(false);
+      lockLandscapeOrientation();
+    }
   }
 
   function togglePip() {
@@ -748,7 +827,9 @@ export default function StagePlayer({
 
       {/* Main Theater Viewport */}
       <div
-        className={`stage-viewport ${pseudoFullscreen ? 'pseudo-fullscreen' : ''}`}
+        className={`stage-viewport ${pseudoFullscreen ? 'pseudo-fullscreen' : ''} ${
+          isFullscreen && forceRotateLandscape ? 'fs-rotate-landscape' : ''
+        }`}
         ref={stageContainerRef}
         onClick={handleStageTap}
       >
@@ -1099,6 +1180,18 @@ export default function StagePlayer({
                     <Scaling size={15} />
                     <span>{videoFit === 'contain' ? 'Sığdır' : 'Tam Doldur'}</span>
                   </button>
+
+                  {isNarrowMobileViewport() && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleToggleManualRotate}
+                      title="Yatay / Dikey Döndür"
+                    >
+                      <RotateCw size={15} />
+                      <span>{forceRotateLandscape ? 'Dikey' : 'Yatay'}</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
