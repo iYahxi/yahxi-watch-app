@@ -85,6 +85,8 @@ export class WebRTCManager {
     this.remoteStreamKinds = new Map(); // streamId -> 'voice' | 'screen'
     this.localVoiceStream = null;
     this.localScreenStream = null;
+    this.localScreenRawStream = null;
+    this.localScreenAudioNodes = null;
     this.screenPreset = 'unlimited';
     this.contentHint = 'motion';
     this.masterVolume = 1;
@@ -617,7 +619,8 @@ export class WebRTCManager {
     for (const entry of peerState.audioGains.values()) {
       const target = entry.kind === 'screen' ? baseEffective * duckFactor : baseEffective;
       if (entry.gainNode) {
-        const clamped = Math.max(0, Math.min(2.5, target));
+        const boosted = entry.kind === 'screen' ? target * 1.2 : target;
+        const clamped = Math.max(0, Math.min(2.8, boosted));
         if (this.audioCtx) {
           entry.gainNode.gain.setTargetAtTime(clamped, this.audioCtx.currentTime, 0.035);
         } else {
@@ -805,9 +808,39 @@ export class WebRTCManager {
     return stream;
   }
 
+  _buildBoostedScreenStream(rawStream) {
+    const audioTracks = rawStream.getAudioTracks();
+    if (audioTracks.length === 0 || isMobileDevice()) {
+      return rawStream;
+    }
+    try {
+      const ctx = this._ensureAudioContext();
+      if (!ctx) return rawStream;
+      const source = ctx.createMediaStreamSource(new MediaStream(audioTracks));
+      const gain = ctx.createGain();
+      gain.gain.value = 1.65;
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -4;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 8;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.12;
+      const dest = ctx.createMediaStreamDestination();
+      source.connect(gain);
+      gain.connect(limiter);
+      limiter.connect(dest);
+      this.localScreenAudioNodes = { source, gain, limiter, dest };
+      return new MediaStream([...rawStream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    } catch {
+      return rawStream;
+    }
+  }
+
   _applyScreenTrackSettings(stream, cfg, contentHint, stopOnEnded = true) {
-    this.localScreenStream = stream;
-    const [videoTrack] = stream.getVideoTracks();
+    this.localScreenRawStream = stream;
+    const outboundStream = this._buildBoostedScreenStream(stream);
+    this.localScreenStream = outboundStream;
+    const [videoTrack] = outboundStream.getVideoTracks();
     if (videoTrack) {
       if ('contentHint' in videoTrack) {
         videoTrack.contentHint = contentHint;
@@ -821,7 +854,7 @@ export class WebRTCManager {
     }
 
     for (const peer of this.peers.values()) {
-      this._addStreamToPeer(peer, stream, 'screen', cfg.maxBitrate);
+      this._addStreamToPeer(peer, outboundStream, 'screen', cfg.maxBitrate);
     }
   }
 
@@ -887,7 +920,7 @@ export class WebRTCManager {
   }
 
   stopScreenShare() {
-    if (!this.localScreenStream) return;
+    if (!this.localScreenStream && !this.localScreenRawStream) return;
     for (const peer of this.peers.values()) {
       peer.requestedPreset = null;
       for (const sender of peer.screenSenders) {
@@ -897,12 +930,26 @@ export class WebRTCManager {
       }
       peer.screenSenders = [];
     }
-    this.localScreenStream.getTracks().forEach((t) => {
+    if (this.localScreenAudioNodes) {
+      try {
+        this.localScreenAudioNodes.source.disconnect();
+        this.localScreenAudioNodes.gain.disconnect();
+        this.localScreenAudioNodes.limiter.disconnect();
+      } catch {}
+      this.localScreenAudioNodes = null;
+    }
+    this.localScreenStream?.getTracks().forEach((t) => {
+      try {
+        t.stop();
+      } catch {}
+    });
+    this.localScreenRawStream?.getTracks().forEach((t) => {
       try {
         t.stop();
       } catch {}
     });
     this.localScreenStream = null;
+    this.localScreenRawStream = null;
   }
 
   async _addStreamToPeer(peerState, stream, kind, maxBitrate = 12_000_000) {
