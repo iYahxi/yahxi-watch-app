@@ -127,6 +127,7 @@ export class WebRTCManager {
     this.localScreenStream = null;
     this.localScreenRawStream = null;
     this.localScreenAudioNodes = null;
+    this.nativeScreenCleanup = null;
     this.screenPreset = 'source@unlimited';
     this.contentHint = 'motion';
     this.masterVolume = 1;
@@ -818,6 +819,14 @@ export class WebRTCManager {
     this.screenPreset = cfg.key;
     this.contentHint = contentHint;
 
+    if (
+      typeof window !== 'undefined' &&
+      !navigator.mediaDevices?.getDisplayMedia &&
+      window.YahxiAndroid?.startScreenCapture
+    ) {
+      return this._startAndroidNativeScreenShare(cfg, contentHint);
+    }
+
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: this._buildVideoConstraints(cfg),
       audio: includeAudio
@@ -831,6 +840,116 @@ export class WebRTCManager {
         : false,
     });
 
+    this._applyScreenTrackSettings(stream, cfg, contentHint);
+    return stream;
+  }
+
+  async _startAndroidNativeScreenShare(cfg, contentHint) {
+    const maxDim = Math.max(480, Math.min(1280, cfg.height || 720));
+    const targetFps = Math.max(15, Math.min(30, cfg.frameRate || 24));
+
+    const res = await new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          delete window.__yahxiNativeScreenResult;
+          reject(new Error('Ekran paylaşımı izni zaman aşımına uğradı.'));
+        }
+      }, 30000);
+
+      window.__yahxiNativeScreenResult = (payload) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        delete window.__yahxiNativeScreenResult;
+        if (payload?.ok && payload.url) resolve(payload);
+        else reject(new Error(payload?.error || 'Telefon ekran paylaşımı başlatılamadı.'));
+      };
+
+      try {
+        window.YahxiAndroid.startScreenCapture(maxDim, targetFps);
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          delete window.__yahxiNativeScreenResult;
+          reject(err);
+        }
+      }
+    });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = res.width || 720;
+    canvas.height = res.height || 1280;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = res.url;
+
+    let stopped = false;
+    let usePolling = false;
+    let pollingBusy = false;
+
+    const fallbackTimer = setTimeout(() => {
+      if (!stopped && img.naturalWidth === 0 && res.frameUrl) {
+        usePolling = true;
+      }
+    }, 1200);
+
+    const drawTimer = setInterval(() => {
+      if (stopped) return;
+      if (usePolling) {
+        if (pollingBusy) return;
+        pollingBusy = true;
+        const frameImg = new Image();
+        frameImg.crossOrigin = 'anonymous';
+        frameImg.onload = () => {
+          pollingBusy = false;
+          if (stopped) return;
+          if (frameImg.naturalWidth > 0 && frameImg.naturalHeight > 0) {
+            if (canvas.width !== frameImg.naturalWidth || canvas.height !== frameImg.naturalHeight) {
+              canvas.width = frameImg.naturalWidth;
+              canvas.height = frameImg.naturalHeight;
+            }
+            ctx.drawImage(frameImg, 0, 0, canvas.width, canvas.height);
+          }
+        };
+        frameImg.onerror = () => {
+          pollingBusy = false;
+        };
+        frameImg.src = `${res.frameUrl}?t=${Date.now()}`;
+      } else if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) {
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+        }
+        try {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        } catch {}
+      }
+    }, Math.max(33, Math.round(1000 / targetFps)));
+
+    this.nativeScreenCleanup = () => {
+      stopped = true;
+      clearTimeout(fallbackTimer);
+      clearInterval(drawTimer);
+      img.src = '';
+      delete window.__yahxiNativeScreenEnded;
+      try {
+        window.YahxiAndroid?.stopScreenCapture?.();
+      } catch {}
+    };
+
+    window.__yahxiNativeScreenEnded = () => {
+      this.stopScreenShare();
+      this.onScreenEnded?.();
+    };
+
+    const stream = canvas.captureStream(targetFps);
     this._applyScreenTrackSettings(stream, cfg, contentHint);
     return stream;
   }
@@ -963,6 +1082,12 @@ export class WebRTCManager {
   }
 
   stopScreenShare() {
+    if (this.nativeScreenCleanup) {
+      try {
+        this.nativeScreenCleanup();
+      } catch {}
+      this.nativeScreenCleanup = null;
+    }
     if (!this.localScreenStream && !this.localScreenRawStream) return;
     for (const peer of this.peers.values()) {
       peer.requestedPreset = null;

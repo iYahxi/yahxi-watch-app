@@ -324,7 +324,8 @@ export default function RoomView({
 
   const isElectron = Boolean(typeof window !== 'undefined' && window.yahxiDesktop?.isElectron);
   const supportsDisplayMedia = Boolean(
-    typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia
+    (typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia) ||
+      (typeof window !== 'undefined' && window.YahxiAndroid?.startScreenCapture)
   );
 
   async function beginScreenCapture(sourceId = null) {

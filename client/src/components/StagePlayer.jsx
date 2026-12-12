@@ -35,8 +35,24 @@ import { resolveMediaUrl } from '../lib/api';
 export function extractYouTubeId(input) {
   const raw = String(input || '').trim();
   if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return raw;
+  try {
+    const parsed = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+    const vParam = parsed.searchParams.get('v');
+    if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) return vParam;
+    const host = parsed.hostname.replace(/^www\.|^m\./i, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const seg = parsed.pathname.split('/').filter(Boolean)[0];
+      if (seg && /^[a-zA-Z0-9_-]{11}$/.test(seg)) return seg;
+    }
+    if (host.endsWith('youtube.com')) {
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (['embed', 'shorts', 'live', 'v'].includes(parts[0]) && /^[a-zA-Z0-9_-]{11}$/.test(parts[1] || '')) {
+        return parts[1];
+      }
+    }
+  } catch {}
   const match = raw.match(
-    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+    /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
   );
   return match ? match[1] : '';
 }
@@ -115,7 +131,8 @@ export default function StagePlayer({
   const showCornerControls = !isFullscreen && (!hasActiveVideo || hudVisible);
   const isLocalStream = Boolean(localScreenStream);
   const supportsDisplayMedia = Boolean(
-    typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia
+    (typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia) ||
+      (typeof window !== 'undefined' && window.YahxiAndroid?.startScreenCapture)
   );
 
   // Attach WebRTC stream to screen video element (audio handled via WebRTCManager GainNode)

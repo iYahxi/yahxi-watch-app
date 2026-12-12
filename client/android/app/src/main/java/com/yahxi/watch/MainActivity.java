@@ -1,12 +1,15 @@
 package com.yahxi.watch;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -16,6 +19,8 @@ import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
 import android.widget.FrameLayout;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -34,6 +39,17 @@ public class MainActivity extends BridgeActivity {
     private View customView = null;
     private BridgeWebChromeClient.CustomViewCallback customViewCallback = null;
     private int notifCounter = 100;
+    private ActivityResultLauncher<Intent> screenCaptureLauncher;
+    private int pendingCaptureMaxDim = 720;
+    private int pendingCaptureFps = 24;
+
+    private void evalJs(String js) {
+        runOnUiThread(() -> {
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                this.bridge.getWebView().evaluateJavascript(js, null);
+            }
+        });
+    }
 
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -78,6 +94,39 @@ public class MainActivity extends BridgeActivity {
 
     public class YahxiBridge {
         @JavascriptInterface
+        public boolean canCaptureScreen() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void startScreenCapture(int maxDim, int fps) {
+            pendingCaptureMaxDim = Math.max(480, Math.min(1280, maxDim > 0 ? maxDim : 720));
+            pendingCaptureFps = Math.max(15, Math.min(30, fps > 0 ? fps : 24));
+            runOnUiThread(() -> {
+                try {
+                    MediaProjectionManager mpm =
+                            (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                    if (mpm == null || screenCaptureLauncher == null) {
+                        evalJs("window.__yahxiNativeScreenResult && window.__yahxiNativeScreenResult({ok:false,error:'Ekran yakalama başlatılamadı.'});");
+                        return;
+                    }
+                    screenCaptureLauncher.launch(mpm.createScreenCaptureIntent());
+                } catch (Exception e) {
+                    evalJs("window.__yahxiNativeScreenResult && window.__yahxiNativeScreenResult({ok:false,error:'Ekran izni açılamadı.'});");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopScreenCapture() {
+            runOnUiThread(() -> {
+                Intent stop = new Intent(MainActivity.this, ScreenCaptureService.class);
+                stop.setAction(ScreenCaptureService.ACTION_STOP);
+                startService(stop);
+            });
+        }
+
+        @JavascriptInterface
         public void setOrientation(String mode) {
             applyOrientationAndBars(mode != null ? mode : "auto");
         }
@@ -114,6 +163,43 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         createNotificationChannel();
+
+        ScreenCaptureService.setListener(new ScreenCaptureService.CaptureListener() {
+            @Override
+            public void onStarted(int port, int width, int height) {
+                evalJs("window.__yahxiNativeScreenResult && window.__yahxiNativeScreenResult({ok:true,url:'http://127.0.0.1:"
+                        + port + "/screen.mjpg',frameUrl:'http://127.0.0.1:"
+                        + port + "/frame.jpg',width:" + width + ",height:" + height + "});");
+            }
+
+            @Override
+            public void onError(String message) {
+                String safe = message == null ? "Ekran paylaşımı başlatılamadı." : message.replace("'", "");
+                evalJs("window.__yahxiNativeScreenResult && window.__yahxiNativeScreenResult({ok:false,error:'" + safe + "'});");
+            }
+
+            @Override
+            public void onStopped() {
+                evalJs("window.__yahxiNativeScreenEnded && window.__yahxiNativeScreenEnded();");
+            }
+        });
+
+        screenCaptureLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+                        Intent svc = new Intent(MainActivity.this, ScreenCaptureService.class);
+                        svc.setAction(ScreenCaptureService.ACTION_START);
+                        svc.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.getResultCode());
+                        svc.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.getData());
+                        svc.putExtra(ScreenCaptureService.EXTRA_MAX_DIM, pendingCaptureMaxDim);
+                        svc.putExtra(ScreenCaptureService.EXTRA_FPS, pendingCaptureFps);
+                        ContextCompat.startForegroundService(MainActivity.this, svc);
+                    } else {
+                        evalJs("window.__yahxiNativeScreenResult && window.__yahxiNativeScreenResult({ok:false,error:'Ekran paylaşımı izni iptal edildi.'});");
+                    }
+                }
+        );
 
         List<String> needed = new ArrayList<>();
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
