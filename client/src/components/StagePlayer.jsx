@@ -92,6 +92,14 @@ export default function StagePlayer({
   const [videoFit, setVideoFit] = useState('contain'); // 'contain' | 'cover'
 
   const activeScreenStream = localScreenStream || remoteScreen?.stream || null;
+  const hasActiveVideo = Boolean(
+    (mediaState.mode === 'screen' && activeScreenStream) ||
+      (mediaState.mode === 'youtube' && mediaState.videoId) ||
+      (mediaState.mode === 'video' && (localMovieUrl || remoteScreen?.stream || mediaState.videoUrl))
+  );
+  const showTelemetryHud =
+    (Boolean(stats) || mediaState.mode === 'screen') && (hudVisible || p2pState === 'failed');
+  const showCornerControls = !isFullscreen && (!hasActiveVideo || hudVisible);
   const isLocalStream = Boolean(localScreenStream);
   const supportsDisplayMedia = Boolean(
     typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia
@@ -438,12 +446,18 @@ export default function StagePlayer({
     clearTimeout(hudHideTimerRef.current);
     hudHideTimerRef.current = setTimeout(() => {
       setHudVisible(false);
-    }, 6500);
+    }, 4500);
   }
 
   function handleStageTap(e) {
-    if (!isFullscreen) return;
-    if (e.target.closest('.fs-hud-bar') || e.target.closest('.fs-hud-toggle-pill') || e.target.closest('button, select, input, label')) {
+    if (!isFullscreen && !hasActiveVideo && !theaterMode) return;
+    if (
+      e.target.closest('.fs-hud-bar') ||
+      e.target.closest('.fs-hud-toggle-pill') ||
+      e.target.closest('.stage-corner-controls') ||
+      e.target.closest('.stage-hud') ||
+      e.target.closest('button, select, input, label')
+    ) {
       showHudTemporarily();
       return;
     }
@@ -720,8 +734,8 @@ export default function StagePlayer({
         ref={stageContainerRef}
         onClick={handleStageTap}
       >
-        {/* Live Telemetry & P2P HUD */}
-        {(stats || mediaState.mode === 'screen') && (
+        {/* Live Telemetry & P2P HUD (hidden while watching; shown on video tap or P2P error) */}
+        {showTelemetryHud && (
           <div className="stage-hud" style={{ pointerEvents: 'auto' }}>
             {mediaState.mode === 'screen' && p2pState !== 'idle' && (
               <span className="badge">
@@ -904,8 +918,8 @@ export default function StagePlayer({
           ))}
         </div>
 
-        {/* On-video corner controls: Fullscreen + PiP */}
-        {!isFullscreen && (
+        {/* On-video corner controls: Fullscreen + PiP (hidden while watching until tapped) */}
+        {showCornerControls && (
           <div className="stage-corner-controls">
             {mediaState.mode !== 'youtube' && (
               <button
@@ -935,34 +949,49 @@ export default function StagePlayer({
           </div>
         )}
 
-        {/* Fullscreen Tap-to-Show Interactive Controls Overlay */}
-        {isFullscreen && (
+        {/* Transparent top tap-zone for YouTube iframe so tapping top edge opens HUD */}
+        {mediaState.mode === 'youtube' && (isFullscreen || hasActiveVideo) && !hudVisible && (
+          <div
+            onClick={(e) => {
+              e.stopPropagation();
+              showHudTemporarily();
+            }}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 40,
+              zIndex: 14,
+              cursor: 'pointer',
+            }}
+            title="Kontrolleri göster"
+          />
+        )}
+
+        {/* Fullscreen Tap-to-Show Interactive Controls Overlay (100% hidden until video tapped) */}
+        {isFullscreen && hudVisible && (
           <>
             <button
               type="button"
               className="fs-hud-toggle-pill"
               onClick={(e) => {
                 e.stopPropagation();
-                if (hudVisible) {
-                  clearTimeout(hudHideTimerRef.current);
-                  setHudVisible(false);
-                } else {
-                  showHudTemporarily();
-                }
+                clearTimeout(hudHideTimerRef.current);
+                setHudVisible(false);
               }}
             >
               <SlidersHorizontal size={15} />
-              <span>{hudVisible ? 'Gizle' : 'Kontroller'}</span>
+              <span>Gizle</span>
             </button>
 
-            {hudVisible && (
-              <div
-                className="fs-hud-bar"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  showHudTemporarily();
-                }}
-              >
+            <div
+              className="fs-hud-bar"
+              onClick={(e) => {
+                e.stopPropagation();
+                showHudTemporarily();
+              }}
+            >
                 <div className="fs-hud-group">
                   <button
                     type="button"
@@ -1064,7 +1093,6 @@ export default function StagePlayer({
                   </button>
                 </div>
               </div>
-            )}
           </>
         )}
       </div>
