@@ -155,38 +155,44 @@ export default function App() {
           <span>Yükleniyor...</span>
         </div>
       ) : !user ? (
-        <AuthScreen
-          theme={theme}
-          onThemeChange={handleThemeChange}
-          pendingRoomCode={pendingRoomCode}
-          onAuthenticated={(u) => {
-            setUser(u);
-            if (u?.theme) setTheme(u.theme);
-          }}
-        />
+        <div key="screen-auth" className="screen-transition">
+          <AuthScreen
+            theme={theme}
+            onThemeChange={handleThemeChange}
+            pendingRoomCode={pendingRoomCode}
+            onAuthenticated={(u) => {
+              setUser(u);
+              if (u?.theme) setTheme(u.theme);
+            }}
+          />
+        </div>
       ) : activeSnapshot && socket ? (
-        <RoomView
-          user={user}
-          socket={socket}
-          initialSnapshot={activeSnapshot}
-          theme={theme}
-          onThemeChange={handleThemeChange}
-          onOpenFriends={() => setFriendsOpen(true)}
-          onLeaveRoom={handleLeaveRoom}
-        />
+        <div key={`screen-room-${activeSnapshot.room.code}`} className="screen-transition">
+          <RoomView
+            user={user}
+            socket={socket}
+            initialSnapshot={activeSnapshot}
+            theme={theme}
+            onThemeChange={handleThemeChange}
+            onOpenFriends={() => setFriendsOpen(true)}
+            onLeaveRoom={handleLeaveRoom}
+          />
+        </div>
       ) : (
-        <Lobby
-          user={user}
-          socket={socket}
-          theme={theme}
-          onThemeChange={handleThemeChange}
-          onOpenFriends={() => setFriendsOpen(true)}
-          friendBadgeCount={friendBadgeCount}
-          onBadgeCount={setFriendBadgeCount}
-          onOpenProfile={() => setProfileOpen(true)}
-          onLogout={handleLogout}
-          onJoinRoom={joinRoomByCode}
-        />
+        <div key="screen-lobby" className="screen-transition">
+          <Lobby
+            user={user}
+            socket={socket}
+            theme={theme}
+            onThemeChange={handleThemeChange}
+            onOpenFriends={() => setFriendsOpen(true)}
+            friendBadgeCount={friendBadgeCount}
+            onBadgeCount={setFriendBadgeCount}
+            onOpenProfile={() => setProfileOpen(true)}
+            onLogout={handleLogout}
+            onJoinRoom={joinRoomByCode}
+          />
+        </div>
       )}
 
       {user && (

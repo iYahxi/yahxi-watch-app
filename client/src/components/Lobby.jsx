@@ -250,6 +250,7 @@ export default function Lobby({
 
       {/* Main Scrollable Canvas */}
       <main className="main-canvas">
+        <div key={activeTab} className="tab-panel-anim" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
         {activeTab === 'home' && (
           <>
             {/* Clean Cinema Hero Banner */}
@@ -651,6 +652,7 @@ export default function Lobby({
             </div>
           </section>
         )}
+        </div>
       </main>
 
       {/* Desktop Right Friends Rail */}

@@ -25,6 +25,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { SCREEN_PRESETS } from '../lib/webrtc';
+import { resolveMediaUrl } from '../lib/api';
 
 export function extractYouTubeId(input) {
   const raw = String(input || '').trim();
@@ -53,6 +54,8 @@ export default function StagePlayer({
   onStopScreenShare,
   onStartLocalMovieStream,
   reactions,
+  chatToasts = [],
+  chatVisible = true,
   theaterMode,
   onToggleTheaterMode,
   isDucking = false,
@@ -1006,6 +1009,25 @@ export default function StagePlayer({
               </div>
             </div>
           )
+        )}
+
+        {/* Minimalist 2s Floating Chat Toast Overlay (Focus / Fullscreen / Mobile) */}
+        {chatToasts.length > 0 && (isFullscreen || theaterMode || !chatVisible || isNarrowMobileViewport()) && (
+          <div className="stage-chat-toasts" aria-live="polite">
+            {chatToasts.map((t) => (
+              <div key={t.id} className="stage-chat-toast">
+                <img
+                  src={resolveMediaUrl(t.avatarUrl)}
+                  alt={t.displayName}
+                  className="stage-chat-toast-avatar"
+                />
+                <div className="stage-chat-toast-body">
+                  <span className="stage-chat-toast-name">{t.displayName}</span>
+                  <span className="stage-chat-toast-text">{t.text}</span>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
 
         {/* Floating Cinema Reactions */}

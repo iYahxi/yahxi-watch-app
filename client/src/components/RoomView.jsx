@@ -99,6 +99,7 @@ export default function RoomView({
   const [peerMuted, setPeerMuted] = useState({});
   const [typingUsers, setTypingUsers] = useState([]);
   const [reactions, setReactions] = useState([]);
+  const [stageChatToasts, setStageChatToasts] = useState([]);
 
   const rtcRef = useRef(null);
   const participantsRef = useRef(participants);
@@ -196,16 +197,30 @@ export default function RoomView({
         if (sidebarTabRef.current !== 'chat' || theaterModeRef.current) {
           setUnreadChat((c) => c + 1);
         }
+        const previewText =
+          msg.type === 'image'
+            ? '📷 Fotoğraf gönderdi'
+            : msg.type === 'video'
+            ? '🎬 Video gönderdi'
+            : msg.content;
+        const toastId = msg.id || `${Date.now()}-${Math.random()}`;
+        setStageChatToasts((prev) => [
+          ...prev.slice(-1),
+          {
+            id: toastId,
+            displayName: msg.displayName || msg.username || 'Kullanıcı',
+            avatarUrl: msg.avatarUrl,
+            text: previewText,
+          },
+        ]);
+        setTimeout(() => {
+          setStageChatToasts((prev) => prev.filter((t) => t.id !== toastId));
+        }, 2400);
+
         if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
-          const bodyText =
-            msg.type === 'image'
-              ? '📷 Bir fotoğraf gönderdi'
-              : msg.type === 'video'
-              ? '🎬 Bir video gönderdi'
-              : msg.content;
           notifyIncomingMessage({
             title: `${msg.displayName} • ${room.title}`,
-            body: bodyText,
+            body: previewText,
           });
         }
       }
@@ -471,6 +486,8 @@ export default function RoomView({
             onStopScreenShare={stopScreenShare}
             onStartLocalMovieStream={startLocalMovieStream}
             reactions={reactions}
+            chatToasts={stageChatToasts}
+            chatVisible={!theaterMode && sidebarTab === 'chat'}
             theaterMode={theaterMode}
             onToggleTheaterMode={() => setTheaterMode((v) => !v)}
             isDucking={duckingEnabled && isDucking}
