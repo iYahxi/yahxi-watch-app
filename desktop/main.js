@@ -215,6 +215,9 @@ function createWindow(targetUrl) {
 app.whenReady().then(async () => {
   setupIpc();
   setupMediaPermissions();
+  try {
+    await session.defaultSession.clearCache();
+  } catch {}
   const cloudUrl = readCloudConfig();
   if (!cloudUrl) {
     await ensureBackendRunning();

@@ -98,7 +98,15 @@ async function startServer(options = {}) {
   const CLIENT_DIST =
     process.env.YAHXI_CLIENT_DIST || path.join(__dirname, '..', '..', 'client', 'dist');
   if (fs.existsSync(CLIENT_DIST)) {
-    app.use(express.static(CLIENT_DIST));
+    app.use(
+      express.static(CLIENT_DIST, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (req, res, next) => {
       if (
         req.path.startsWith('/api') ||
@@ -107,6 +115,7 @@ async function startServer(options = {}) {
       ) {
         return next();
       }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       return res.sendFile(path.join(CLIENT_DIST, 'index.html'));
     });
   }
