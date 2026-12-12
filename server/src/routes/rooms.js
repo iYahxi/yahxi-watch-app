@@ -91,9 +91,15 @@ router.get('/public', authMiddleware, async (req, res) => {
        LIMIT 40`
     );
 
+    const now = Date.now();
     const rooms = rows
       .map((r) => formatRoomSummary(r, runtime))
-      .filter((r) => r.onlineCount > 0)
+      .filter((r) => {
+        if (r.onlineCount > 0) return true;
+        const raw = String(r.createdAt || '');
+        const parsed = Date.parse(raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`);
+        return Number.isFinite(parsed) && now - parsed < 15000;
+      })
       .sort((a, b) => b.onlineCount - a.onlineCount || b.id - a.id);
 
     return res.json({ rooms });
@@ -170,6 +176,9 @@ router.post('/', authMiddleware, async (req, res) => {
 
     const room = formatRoomSummary(createdRow, req.app.locals.runtime);
     req.app.locals.runtime?.scheduleEmptyRoomCleanup?.(roomId, 60000);
+    if (isPublic) {
+      req.app.locals.runtime?.notifyPublicRoomsChanged?.();
+    }
     const origin = `${req.protocol}://${req.get('host')}`;
     return res.status(201).json({
       room,

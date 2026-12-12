@@ -47,6 +47,10 @@ function setupSocket(io) {
     }
   }
 
+  function notifyPublicRoomsChanged() {
+    io.emit('rooms:public-updated');
+  }
+
   function scheduleEmptyRoomCleanup(roomId, delayMs = 30000) {
     const id = Number(roomId);
     if (!id) return;
@@ -58,6 +62,7 @@ function setupSocket(io) {
       roomState.delete(id);
       try {
         await dbRun('DELETE FROM rooms WHERE id = ?', [id]);
+        notifyPublicRoomsChanged();
       } catch {}
     }, delayMs);
     timer.unref?.();
@@ -282,6 +287,7 @@ function setupSocket(io) {
       scheduleEmptyRoomCleanup(roomId, 30000);
     }
 
+    notifyPublicRoomsChanged();
     await notifyFriendsPresence(userId);
   }
 
@@ -385,6 +391,7 @@ function setupSocket(io) {
         state.participants.set(userId, participant);
         socketToRoom.set(socket.id, roomId);
         socket.join(`room:${roomId}`);
+        notifyPublicRoomsChanged();
 
         const recentMessages = (
           await dbAll(
@@ -902,6 +909,7 @@ function setupSocket(io) {
         participants: serializeParticipants(ctx.state, updatedRow.host_id),
         hostId: Number(updatedRow.host_id),
       });
+      notifyPublicRoomsChanged();
     });
 
     socket.on('mod:regenerate-code', async () => {
@@ -936,6 +944,7 @@ function setupSocket(io) {
     scheduleEmptyRoomCleanup,
     cancelEmptyRoomCleanup,
     purgeStaleEmptyRooms,
+    notifyPublicRoomsChanged,
   };
 }
 

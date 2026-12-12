@@ -61,27 +61,34 @@ export default function Lobby({
     typeof window !== 'undefined' &&
     (window.location.protocol === 'https:' || Boolean(import.meta.env.VITE_SERVER_URL));
 
-  async function fetchPublicRooms() {
-    setLoadingRooms(true);
+  async function fetchPublicRooms(silent = false) {
+    if (!silent) setLoadingRooms(true);
     try {
       const res = await apiFetch('/api/rooms/public');
       setPublicRooms(res.rooms || []);
     } catch {
     } finally {
-      setLoadingRooms(false);
+      if (!silent) setLoadingRooms(false);
     }
   }
 
   useEffect(() => {
-    fetchPublicRooms();
+    fetchPublicRooms(false);
     if (!isCloudMode) {
       apiFetch('/api/health')
         .then((res) => setLanUrls(res.lanUrls || []))
         .catch(() => {});
     }
-    const timer = setInterval(fetchPublicRooms, 12000);
+    const timer = setInterval(() => fetchPublicRooms(true), 10000);
     return () => clearInterval(timer);
   }, [isCloudMode]);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onPublicUpdated = () => fetchPublicRooms(true);
+    socket.on('rooms:public-updated', onPublicUpdated);
+    return () => socket.off('rooms:public-updated', onPublicUpdated);
+  }, [socket]);
 
   async function handleJoinSubmit(e) {
     e.preventDefault();
